@@ -1080,6 +1080,8 @@ public class UiTests
         var picker = w.Advanced.OpenEffectPicker();
         Assert.NotNull(picker);
         Pump();
+        // Linux: ポップアップを別のウィンドウにせず、ウィンドウの中に出す (X11 で IME を効かせるため。設計書 22.67)
+        Assert.Equal(OperatingSystem.IsLinux(), Avalonia.LogicalTree.LogicalExtensions.FindLogicalAncestorOfType<Avalonia.Controls.Primitives.Popup>(picker)?.ShouldUseOverlayLayer);
         Shot(w, "effect-picker-empty");
         picker!.Query = "袋文字";
         Pump();
