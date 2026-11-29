@@ -437,6 +437,7 @@ public static class EditorCommands
             new("edit.deselect", "選択を解除", "Escape", () => Workspace?.Deselect()),
             new("edit.split", "現在位置で分割", "S", Split),
             new("edit.addKey", "キーフレームを追加", "P", AddKeyFrame, Mode: Adv),
+            new("effect.add", "エフェクトを検索して追加", "Ctrl+F", () => Main?.Advanced.OpenEffectPicker(), Mode: Adv),
             new("play.toggle", "再生 / 停止", "Space", () => Svc.Preview.TogglePlay()),
             new("view.performance", "パフォーマンスチェック", "Ctrl+Shift+P", TogglePerformanceMode, true),
             new("move.prev", "1 フレーム戻る", "Left", () => Step(-1)),

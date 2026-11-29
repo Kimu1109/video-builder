@@ -88,6 +88,18 @@ public sealed class ObjectSettingsView : UserControl
     }
 
     private TimelineObject? Target => _session.Primary;
+    private IconButton? _addButton;
+
+    /// <summary>
+    /// 選んでいるオブジェクトにエフェクトを追加する画面 (検索付き) を、「エフェクトを追加」ボタンのそばに開く。
+    /// オブジェクトを選んでいない・ボタンが見えていないときは開かずに null。
+    /// </summary>
+    public EffectPicker? OpenEffectPicker()
+    {
+        var o = Target;
+        if (o == null || _addButton is not { IsEffectivelyVisible: true } button || TopLevel.GetTopLevel(button) == null) return null;
+        return EffectPicker.Show(button, EffectRegistry.FiltersFor(o), f => { var t = Target; if (t != null) _session.AddFilter(t, f.Id); });
+    }
 
     private void Sync()
     {
@@ -337,13 +349,8 @@ public sealed class ObjectSettingsView : UserControl
 
         var def = o.Definition;
         var add = new IconButton("AddBox", "エフェクトを追加");
-        add.Click += (_, _) =>
-        {
-            var menu = new ContextMenu();
-            foreach (var item in Menus.Effects(EffectRegistry.FiltersFor(o), f => { var t = Target; if (t != null) _session.AddFilter(t, f.Id); }))
-                menu.Items.Add(item);
-            menu.Open(add);
-        };
+        add.Click += (_, _) => OpenEffectPicker();
+        _addButton = add;
         DockPanel.SetDock(add, Dock.Right);
         _header.Children.Add(add);
         var icon = new Icon(def.Icon) { Margin = new Thickness(0, 0, 6, 0) };

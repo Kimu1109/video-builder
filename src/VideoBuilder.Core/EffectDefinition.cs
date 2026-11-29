@@ -58,6 +58,13 @@ public sealed class EffectDefinition
     /// <summary>エフェクトを追加するメニューでの分類 (「色」「ぼかし」など)。null ならプラグインは「プラグイン」、それ以外は分けずに並べる。</summary>
     public string? Group { get; init; }
     public IReadOnlyList<ParamDefinition> Params { get; init; } = Array.Empty<ParamDefinition>();
+    /// <summary>何をするかの一行の説明。エフェクトを追加する画面に出し、検索にも使う。null なら出さない。</summary>
+    public string? Description { get; init; }
+    /// <summary>
+    /// 検索に使う別名 (名前のほかの呼び方・英語名・ほかのソフトでの名前・目的・選べる種類など)。
+    /// 画面には出さない。ひらがな / カタカナ、全角 / 半角、大文字 / 小文字は区別せずに探す (EffectSearch)。
+    /// </summary>
+    public IReadOnlyList<string> Keywords { get; init; } = Array.Empty<string>();
 
     public ParamDefinition? Find(string key) => Params.FirstOrDefault(p => p.Key == key);
 }
