@@ -271,7 +271,11 @@ public static class EffectRegistry
 
         // ---- フィルタ効果 ----
         void F(string id, string name, string icon, params ParamDefinition[] ps) =>
-            Register(new EffectDefinition { Id = id, Name = name, Category = EffectCategory.Filter, Icon = icon, Color = "#7A7A7A", Params = ps, Group = FilterGroupOf(id) });
+            Register(new EffectDefinition
+            {
+                Id = id, Name = name, Category = EffectCategory.Filter, Icon = icon, Color = "#7A7A7A", Params = ps, Group = FilterGroupOf(id),
+                Description = EffectCatalog.Description(id), Keywords = EffectCatalog.Keywords(id, ps),
+            });
 
         F("filter.color", "色調補正", "Icon.Tune",
             T("brightness", "明るさ", 0, 200, 100), T("contrast", "コントラスト", 0, 200, 100),
@@ -280,34 +284,34 @@ public static class EffectRegistry
         F("filter.border", "縁取り", "Icon.BorderStyle", T("size", "サイズ", 0, 500, 3, 0), T("blur", "ぼかし", 0, 100, 0, 0), Col("color", "縁色", "#000000"),
             C("only", "縁だけにする (中を抜く)"));
         // ---- 文字を飾る効果 (どのオブジェクトにも使える) ----
-        F("filter.backplate", "背景の帯", "Icon.Crop",
+        F("filter.backplate", "背景の帯", "Icon.Subtitles",
             T("padx", "余白 (横)", 0, 2000, 24, 0, 0, 200), T("pady", "余白 (縦)", 0, 2000, 12, 0, 0, 200), T("radius", "角の丸み", 0, 2000, 8, 0, 0, 100),
             Col("color", "帯の色", "#000000"), T("alpha", "透明度", 0, 100, 30, 0),
             T("line", "枠線の幅", 0, 200, 0, 0, 0, 20), Col("linecolor", "枠線の色", "#FFFFFF"),
             new ParamDefinition { Key = "fit", Name = "帯の大きさ", Kind = ParamKind.Choice, Choices = new[] { "文字に合わせる", "絵の大きさ" } });
-        F("filter.innershadow", "内側シャドー", "Icon.Layers",
+        F("filter.innershadow", "内側シャドー", "Icon.Shadow",
             T("x", "X", -200, 200, 4, 0), T("y", "Y", -200, 200, 4, 0), T("density", "濃さ", 0, 100, 60), T("spread", "拡散", 0, 50, 4, 0), Col("color", "影色", "#000000"));
-        F("filter.extrude", "立体 (押し出し)", "Icon.Layers",
+        F("filter.extrude", "立体 (押し出し)", "Icon.Cube",
             T("depth", "奥行き", 0, 200, 12, 0, 0, 60), T("angle", "向き", -3600, 3600, 45, 1, -180, 180),
             Col("color", "手前の色", "#606060"), Col("color2", "奥の色", "#202020"));
         F("filter.overlapinvert", "背景と被る色を反転", "Icon.InvertColors",
             T("range", "判定の幅", 0, 100, 20, 0), T("soft", "なめらかさ", 0, 100, 10, 0), T("strength", "強さ", 0, 100, 100, 0),
             new ParamDefinition { Key = "mode", Name = "変える色", Kind = ParamKind.Choice, Choices = new[] { "背景の反転色", "白か黒 (見やすい方)" } });
-        F("filter.shadow", "シャドー", "Icon.Layers",
+        F("filter.shadow", "シャドー", "Icon.Shadow",
             T("x", "X", -200, 200, 8, 0), T("y", "Y", -200, 200, 8, 0), T("density", "濃さ", 0, 100, 60), T("spread", "拡散", 0, 50, 10, 0), Col("color", "影色", "#000000"));
         F("filter.clip", "クロップ", "Icon.Crop", T("top", "上", 0, 4000, 0, 0, 0, 1000), T("bottom", "下", 0, 4000, 0, 0, 0, 1000), T("left", "左", 0, 4000, 0, 0, 0, 1000), T("right", "右", 0, 4000, 0, 0, 0, 1000));
         F("filter.mosaic", "モザイク", "Icon.GridOn", T("size", "サイズ", 1, 1000, 12, 0, 1, 200));
         F("filter.chromakey", "クロマキー", "Icon.Colorize", T("hue", "色相範囲", 0, 256, 24, 0), T("saturation", "彩度範囲", 0, 256, 96, 0), T("edge", "境界補正", 0, 100, 10, 0), Col("color", "キー色", "#00FF00"));
-        F("filter.mono", "単色化", "Icon.InvertColors", T("strength", "強さ", 0, 100, 100), Col("color", "色", "#FFFFFF"), C("keep", "輝度を保持する", true));
+        F("filter.mono", "単色化", "Icon.BlackWhite", T("strength", "強さ", 0, 100, 100), Col("color", "色", "#FFFFFF"), C("keep", "輝度を保持する", true));
         F("filter.flip", "反転", "Icon.Flip", C("vertical", "上下反転"), C("horizontal", "左右反転"), C("luma", "輝度反転"));
-        F("filter.fade", "フェード", "Icon.Gradient", T("in", "イン", 0, 30, 0.5, 2), T("out", "アウト", 0, 30, 0.5, 2));
-        F("filter.mask", "マスク", "Icon.Crop",
+        F("filter.fade", "フェード", "Icon.TransitionFade", T("in", "イン", 0, 30, 0.5, 2), T("out", "アウト", 0, 30, 0.5, 2));
+        F("filter.mask", "マスク", "Icon.CenterFocus",
             new ParamDefinition { Key = "shape", Name = "形", Kind = ParamKind.Choice, Choices = MaskShapes },
             T("x", "X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "Y", -99999.9, 99999.9, 0, 1, -2000, 2000),
             T("width", "幅", 0, 16384, 400, 0, 0, 4000), T("height", "高さ", 0, 16384, 300, 0, 0, 4000),
             T("rotation", "回転", -3600, 3600, 0, 2, -360, 360), T("radius", "角の丸み", 0, 4000, 40, 0, 0, 500),
             T("feather", "ぼかし", 0, 1000, 0, 0, 0, 200), C("invert", "反転 (図形の外側を残す)"));
-        F("filter.transition", "トランジション", "Icon.Gradient",
+        F("filter.transition", "トランジション", "Icon.Transition",
             new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = TransitionTypes },
             T("in", "イン (秒)", 0, 60, 0.5, 2, 0, 5), T("out", "アウト (秒)", 0, 60, 0, 2, 0, 5), T("feather", "ぼかし", 0, 1000, 20, 0, 0, 200),
             // 弾んで登場 (26)
@@ -334,49 +338,49 @@ public static class EffectRegistry
             T("strength", "強さ", 0, 400, 100, 1, 0, 300), T("radius", "拡散", 0, 1000, 20, 0, 0, 200),
             T("threshold", "しきい値", 0, 100, 60, 1), Col("color", "光の色 (空欄で元の色)", ""), C("only", "光だけを描く"),
             new ParamDefinition { Key = "shape", Name = "光の形", Kind = ParamKind.Choice, Choices = new[] { "通常", "十字", "横", "縦" } });
-        F("filter.emit", "発光", "Icon.LightMode",
+        F("filter.emit", "発光", "Icon.Highlight",
             T("strength", "強さ", 0, 400, 100, 1, 0, 300), T("radius", "拡散", 0, 1000, 30, 0, 0, 200),
             T("threshold", "しきい値", 0, 100, 80, 1), Col("color", "光の色 (空欄で元の色)", ""), C("only", "光だけを描く"));
-        F("filter.diffuse", "拡散光", "Icon.LightMode", T("strength", "強さ", 0, 100, 60, 1), T("radius", "拡散", 0, 1000, 30, 0, 0, 200));
-        F("filter.flash", "閃光", "Icon.LightMode",
+        F("filter.diffuse", "拡散光", "Icon.Cloud", T("strength", "強さ", 0, 100, 60, 1), T("radius", "拡散", 0, 1000, 30, 0, 0, 200));
+        F("filter.flash", "閃光", "Icon.Bolt",
             T("strength", "強さ", 0, 400, 100, 1, 0, 300), T("length", "長さ (%)", 0, 400, 50, 1, 0, 200), T("threshold", "しきい値", 0, 100, 60, 1),
             T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000), C("only", "光だけを描く"));
         F("filter.light", "ライト", "Icon.LightMode",
             T("strength", "強さ", 0, 800, 100, 1, 0, 300), T("width", "幅", 0, 500, 20, 0, 0, 100),
             T("angle", "光の向き", -3600, 3600, -45, 1, -360, 360), T("direction", "向きの強さ (%)", 0, 100, 50, 1), Col("color", "光の色", "#FFFFFF"));
-        F("filter.dirblur", "方向ブラー", "Icon.BlurOn",
+        F("filter.dirblur", "方向ブラー", "Icon.BlurLinear",
             T("length", "長さ", 0, 2000, 30, 0, 0, 300), T("angle", "角度", -3600, 3600, 0, 1, -360, 360), C("fixed", "サイズ固定"));
-        F("filter.radialblur", "放射ブラー", "Icon.BlurOn",
+        F("filter.radialblur", "放射ブラー", "Icon.BlurCircular",
             T("amount", "強さ", 0, 400, 20, 1, 0, 100),
             T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000));
-        F("filter.sharpen", "シャープ", "Icon.Tune", T("amount", "強さ", 0, 500, 100, 1, 0, 300), T("radius", "範囲", 0, 100, 2, 1, 0, 20));
+        F("filter.sharpen", "シャープ", "Icon.Deblur", T("amount", "強さ", 0, 500, 100, 1, 0, 300), T("radius", "範囲", 0, 100, 2, 1, 0, 20));
         F("filter.chromatic", "色ずれ (色収差)", "Icon.Style",
             T("amount", "ずれ", -500, 500, 6, 1, -50, 50), T("angle", "角度", -3600, 3600, 0, 1, -360, 360), C("radial", "中心から外へずらす"),
             new ParamDefinition { Key = "type", Name = "ずらす色", Kind = ParamKind.Choice, Choices = new[] { "赤と青", "赤と緑", "緑と青" } });
-        F("filter.raster", "ラスター (波)", "Icon.Gradient",
+        F("filter.raster", "ラスター (波)", "Icon.Waves",
             T("amplitude", "振幅", -2000, 2000, 20, 1, -200, 200), T("wavelength", "波長", 1, 10000, 120, 0, 1, 1000),
             T("speed", "速さ (回/秒)", -100, 100, 1, 2, -10, 10), C("vertical", "縦方向"));
-        F("filter.noise", "ノイズ", "Icon.GridOn",
+        F("filter.noise", "ノイズ", "Icon.Grain",
             T("amount", "強さ", 0, 100, 20, 1), T("size", "粒の大きさ", 1, 200, 1, 0, 1, 20),
             C("color", "カラーノイズ"), C("animate", "毎フレーム変える", true), T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
         // ---- 色・形 ----
-        F("filter.vignette", "周辺減光", "Icon.Filter",
+        F("filter.vignette", "周辺減光", "Icon.Vignette",
             T("strength", "強さ", 0, 100, 60, 1), T("size", "大きさ (%)", 0, 200, 50, 1), T("softness", "ぼかし (%)", 0, 200, 60, 1),
             Col("color", "色", "#000000"));
         F("filter.gradient", "グラデーション", "Icon.Gradient",
             T("strength", "強さ", 0, 100, 100, 1), T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000),
             T("angle", "角度", -3600, 3600, 0, 1, -360, 360), T("width", "幅", 0, 16384, 200, 0, 0, 2000),
             Col("color1", "色 1", "#FFFFFF"), Col("color2", "色 2", "#000000"));
-        F("filter.diagclip", "斜めクリッピング", "Icon.Crop",
+        F("filter.diagclip", "斜めクリッピング", "Icon.Cut",
             T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000),
             T("angle", "角度", -3600, 3600, 0, 1, -360, 360), T("feather", "ぼかし", 0, 1000, 0, 0, 0, 200));
-        F("filter.levels", "レベル補正", "Icon.Tune",
+        F("filter.levels", "レベル補正", "Icon.Contrast",
             T("inBlack", "入力の黒", 0, 255, 0, 0), T("inWhite", "入力の白", 0, 255, 255, 0), T("gamma", "ガンマ", 0.1, 10, 1, 2, 0.1, 3),
             T("outBlack", "出力の黒", 0, 255, 0, 0), T("outWhite", "出力の白", 0, 255, 255, 0));
         F("filter.posterize", "ポスタリゼーション", "Icon.Palette", T("levels", "段階数", 2, 256, 6, 0, 2, 32));
         F("filter.extcolor", "拡張色設定", "Icon.Palette",
             T("r", "赤 (R)", -255, 255, 0, 0), T("g", "緑 (G)", -255, 255, 0, 0), T("b", "青 (B)", -255, 255, 0, 0));
-        F("filter.hueconvert", "特定色域変換", "Icon.Palette",
+        F("filter.hueconvert", "特定色域変換", "Icon.FormatPaint",
             Col("from", "変える色", "#FF0000"), Col("to", "変えた後の色", "#0000FF"), T("hue", "色相のずらし", -360, 360, 0, 1),
             T("range", "色相の範囲", 0, 180, 20, 1), T("edge", "境界補正", 0, 180, 15, 1),
             T("saturation", "彩度 (%)", 0, 400, 100, 1, 0, 200), T("value", "明るさ (%)", 0, 400, 100, 1, 0, 200));
@@ -393,17 +397,17 @@ public static class EffectRegistry
             T("strength", "強さ", 0, 1000, 100, 1, 0, 400), T("threshold", "しきい値", 0, 100, 10, 1),
             new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = new[] { "明るさのエッジ", "透明度のエッジ" } },
             Col("color", "線の色", "#FFFFFF"), C("overlay", "元の絵に重ねる"));
-        F("filter.edgeblur", "境界ぼかし", "Icon.BlurOn", T("radius", "範囲", 0, 1000, 10, 0, 0, 200));
+        F("filter.edgeblur", "境界ぼかし", "Icon.BlurMedium", T("radius", "範囲", 0, 1000, 10, 0, 0, 200));
         // ---- ぼかし (追加) ----
-        F("filter.lensblur", "レンズブラー", "Icon.BlurOn",
+        F("filter.lensblur", "レンズブラー", "Icon.LensBlur",
             T("radius", "範囲", 0, 1000, 10, 1, 0, 100), T("boost", "光の強さ", 0, 100, 0, 1), C("fixed", "サイズ固定"));
-        F("filter.motionblur", "モーションブラー", "Icon.BlurOn", T("shutter", "間隔 (%)", 0, 1000, 100, 1, 0, 400));
+        F("filter.motionblur", "モーションブラー", "Icon.MotionBlur", T("shutter", "間隔 (%)", 0, 1000, 100, 1, 0, 400));
         // ---- 変形 ----
-        F("filter.ripple", "波紋", "Icon.Gradient",
+        F("filter.ripple", "波紋", "Icon.Ripple",
             T("amplitude", "振幅", -1000, 1000, 10, 1, -100, 100), T("wavelength", "波長", 1, 10000, 60, 0, 1, 500),
             T("speed", "速さ (回/秒)", -100, 100, 1, 2, -10, 10), T("decay", "減衰 (0 でなし)", 0, 10000, 0, 0, 0, 1000),
             T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000));
-        F("filter.polar", "極座標変換", "Icon.Gradient",
+        F("filter.polar", "極座標変換", "Icon.Radar",
             T("zoom", "拡大率", 1, 1000, 100, 1, 1, 300), T("hole", "中心の穴", 0, 4000, 0, 0, 0, 500),
             T("rotation", "回転", -3600, 3600, 0, 1, -360, 360), T("swirl", "渦巻", -1000, 1000, 0, 1, -300, 300));
         {
@@ -428,7 +432,7 @@ public static class EffectRegistry
         F("filter.kaleido", "万華鏡", "Icon.Category",
             T("count", "分割数", 1, 180, 4, 0, 1, 24), T("rotation", "回転", -3600, 3600, 0, 1, -360, 360),
             T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000), C("clamp", "端を伸ばす"));
-        F("filter.sphere", "球体", "Icon.Category",
+        F("filter.sphere", "球体", "Icon.Globe",
             T("size", "大きさ (0 で自動)", 0, 8192, 0, 0, 0, 2000), T("rx", "X軸回転", -3600, 3600, 0, 1, -360, 360),
             T("ry", "Y軸回転", -3600, 3600, 0, 1, -360, 360), T("rz", "Z軸回転", -3600, 3600, 0, 1, -360, 360),
             T("spin", "自転の速さ (回/秒)", -100, 100, 0, 2, -5, 5), T("shade", "陰影", 0, 100, 40, 1));
@@ -442,11 +446,11 @@ public static class EffectRegistry
             T("x", "X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "Y", -99999.9, 99999.9, 0, 1, -2000, 2000),
             T("rotation", "回転", -3600, 3600, 0, 2, -360, 360), T("scale", "拡大率", 0, 5000, 100, 2, 0, 800),
             T("alpha", "透明度", 0, 100, 0), T("aspect", "縦横比", -100, 100, 0, 1));
-        F("filter.shake", "振動", "Icon.Transform",
+        F("filter.shake", "振動", "Icon.Earthquake",
             T("x", "X", 0, 4000, 10, 1, 0, 200), T("y", "Y", 0, 4000, 10, 1, 0, 200), T("z", "Z", 0, 4000, 0, 1, 0, 200),
             T("rotation", "回転", 0, 360, 0, 1, 0, 90), T("period", "周期 (フレーム)", 1, 1000, 1, 0, 1, 30),
             T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100), C("smooth", "なめらかに揺らす"), C("perObject", "オブジェクトごとに揺れ方を変える", true));
-        F("filter.loop", "画像ループ", "Icon.GridOn",
+        F("filter.loop", "画像ループ", "Icon.Tile",
             T("countX", "横の数", 1, 100, 2, 0, 1, 20), T("countY", "縦の数", 1, 100, 2, 0, 1, 20),
             T("speedX", "横の速さ (px/秒)", -100000, 100000, 0, 1, -2000, 2000), T("speedY", "縦の速さ (px/秒)", -100000, 100000, 0, 1, -2000, 2000));
         F("filter.imageblend", "画像ファイル合成", "Icon.Image",
@@ -463,7 +467,7 @@ public static class EffectRegistry
         F("filter.deinterlace", "インターレース解除", "Icon.Tune",
             new ParamDefinition { Key = "mode", Name = "方式", Kind = ParamKind.Choice, Choices = new[] { "奇数の行", "偶数の行", "二重化", "平均" } });
         // ---- 配置・動き ----
-        F("filter.shatter", "砕け散る", "Icon.Category",
+        F("filter.shatter", "砕け散る", "Icon.Broken",
             T("start", "開始時間 (秒)", -100, 100, 0, 2, -5, 10),
             T("x", "中心X", -1000, 1000, 0, 1), T("y", "中心Y", -1000, 1000, 0, 1),
             T("size", "破片サイズ", 10, 1000, 50, 0, 10, 300), T("speed", "速度", 0, 10000, 100, 0, 0, 1000),
@@ -472,7 +476,7 @@ public static class EffectRegistry
             T("direction", "ランダム方向", 0, 10000, 100, 0, 0, 500), T("playback", "再生速度", -10, 10, 1, 2, -4, 4),
             T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
         // 以前の「砕け散る」(四角い破片が一度に飛び散って消える)
-        F("filter.scatter", "飛び散る", "Icon.Category",
+        F("filter.scatter", "飛び散る", "Icon.Scatter",
             T("start", "開始 (秒)", 0, 3600, 0, 2, 0, 10), T("speed", "速さ", 0, 10000, 400, 0, 0, 2000), T("gravity", "重力", -10000, 10000, 600, 0, -2000, 3000),
             T("spin", "回転の速さ", 0, 3600, 360, 0, 0, 1080), T("size", "破片の大きさ", 2, 1000, 40, 0, 2, 200),
             T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000),
@@ -481,13 +485,13 @@ public static class EffectRegistry
             T("count", "個数", 1, 1000, 6, 0, 1, 36), T("radius", "半径", -10000, 10000, 200, 1, 0, 1000),
             T("rotation", "回転", -3600, 3600, 0, 1, -360, 360), T("spin", "回る速さ (回/秒)", -100, 100, 0, 2, -5, 5),
             T("scale", "拡大率", 0, 5000, 100, 1, 0, 400), C("face", "外側に向ける"));
-        F("filter.random", "ランダム配置", "Icon.Category",
+        F("filter.random", "ランダム配置", "Icon.Bubble",
             T("count", "個数", 1, 2000, 10, 0, 1, 200), T("width", "範囲の幅", 0, 20000, 1000, 0, 0, 4000), T("height", "範囲の高さ", 0, 20000, 600, 0, 0, 4000),
             T("sizeVar", "大きさのばらつき (%)", 0, 100, 0, 1), T("rotVar", "回転のばらつき", 0, 360, 0, 1), T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
         // ---- 動き (キーフレームを打たずに動かす) ----
         static ParamDefinition AT(string key, string name, double min, double max, double def, int dec, double? softMin, double? softMax, params int[] types) =>
             new() { Key = key, Name = name, Min = min, Max = max, Default = def, Decimals = dec, SoftMin = softMin, SoftMax = softMax, ShowWhenKey = "type", ShowWhenValues = types };
-        F("filter.anim", "アニメーション効果", "Icon.Play",
+        F("filter.anim", "アニメーション効果", "Icon.Animation",
             new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = AnimationTypes },
             AT("strength", "強さ", -99999, 99999, 20, 1, 0, 200, 0, 3, 4, 5, 6, 7, 8, 14, 17, 18, 21, 22, 23, 24, 25, 26, 27),
             AT("speed", "速さ (回/秒)", -100, 100, 1, 2, -10, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28),
@@ -525,62 +529,62 @@ public static class EffectRegistry
             Ch("channel", "チャンネル", new[] { "RGB", "赤", "緑", "青" }),
             T("p0", "黒 (入力 0)", 0, 255, 0, 0), T("p1", "暗部 (入力 64)", 0, 255, 64, 0), T("p2", "中間 (入力 128)", 0, 255, 128, 0),
             T("p3", "明部 (入力 192)", 0, 255, 192, 0), T("p4", "白 (入力 255)", 0, 255, 255, 0));
-        F("filter.whitebalance", "色温度・色かぶり", "Icon.Palette",
+        F("filter.whitebalance", "色温度・色かぶり", "Icon.WbSunny",
             T("temperature", "色温度 (− 青 / + 黄)", -100, 100, 0, 1), T("tint", "色かぶり (− 緑 / + 赤紫)", -100, 100, 0, 1));
-        F("filter.shadowhighlight", "シャドウ・ハイライト", "Icon.Tune",
+        F("filter.shadowhighlight", "シャドウ・ハイライト", "Icon.Tonality",
             T("shadows", "暗部を明るく", -100, 100, 30, 1), T("highlights", "明部を暗く", -100, 100, 30, 1));
         F("filter.gradmap", "グラデーションマップ", "Icon.Gradient",
             Col("dark", "暗い所の色", "#1B2A6B"), Col("mid", "中間の色", "#D4507A"), C("useMid", "中間の色を使う (3 色)", true), Col("light", "明るい所の色", "#FFE29A"),
             T("strength", "強さ (%)", 0, 100, 100, 1));
-        F("filter.look", "カラープリセット", "Icon.Palette",
+        F("filter.look", "カラープリセット", "Icon.Vintage",
             Ch("preset", "プリセット", LookPresets), T("strength", "強さ (%)", 0, 100, 100, 1));
         // ---- 質感 ----
-        F("filter.grain", "フィルム粒子", "Icon.GridOn",
+        F("filter.grain", "フィルム粒子", "Icon.Film",
             T("amount", "強さ", 0, 100, 30, 1), T("size", "粒の大きさ", 0.5, 10, 1.5, 1), C("color", "色の粒"), C("animate", "毎フレーム変える", true), T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
         F("filter.vhs", "VHS", "Icon.Movie",
             T("strength", "強さ", 0, 200, 100, 1), T("noise", "ノイズ", 0, 100, 30, 1), T("wobble", "揺れ", 0, 100, 30, 1), T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
-        F("filter.crt", "ブラウン管", "Icon.Movie",
+        F("filter.crt", "ブラウン管", "Icon.Tv",
             T("scanline", "走査線", 0, 100, 50, 1), T("mask", "RGB の格子", 0, 100, 40, 1), T("curvature", "画面の丸み", 0, 100, 20, 1), T("vignette", "周辺減光", 0, 100, 30, 1));
         F("filter.glitch", "グリッチ", "Icon.GridOn",
             T("strength", "強さ", 0, 100, 50, 1), T("frequency", "頻度 (%)", 0, 100, 30, 1), T("block", "ブロックの大きさ", 1, 500, 30, 0, 1, 200), T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
-        F("filter.halftone", "ハーフトーン (網点)", "Icon.GridOn",
+        F("filter.halftone", "ハーフトーン (網点)", "Icon.Texture",
             T("size", "網点の間隔", 2, 200, 8, 1, 2, 50), T("angle", "角度", -3600, 3600, 45, 1, -180, 180),
             Ch("mode", "色", new[] { "白黒", "元の色", "CMY (4 色刷り風)" }));
-        F("filter.paint", "油絵・水彩", "Icon.Palette",
+        F("filter.paint", "油絵・水彩", "Icon.Brush",
             Ch("type", "種類", new[] { "油絵", "水彩" }), T("radius", "筆の大きさ", 1, 30, 8, 0));
-        F("filter.sketch", "スケッチ (鉛筆画)", "Icon.BorderStyle",
+        F("filter.sketch", "スケッチ (鉛筆画)", "Icon.Pencil",
             T("strength", "線の濃さ", 0, 400, 100, 1, 0, 200), C("color", "色を残す"), Col("paper", "紙の色", "#F6F1E7"));
-        F("filter.pixelart", "ドット絵化", "Icon.GridOn",
+        F("filter.pixelart", "ドット絵化", "Icon.GridView",
             T("size", "ドットの大きさ", 1, 200, 6, 0, 1, 40), T("levels", "色の段階", 2, 32, 5, 0), C("dither", "ディザ (網目で中間色を表す)", true));
-        F("filter.ascii", "ASCII アート", "Icon.Title",
+        F("filter.ascii", "ASCII アート", "Icon.Terminal",
             T("size", "文字の大きさ", 4, 100, 10, 0, 4, 40), C("color", "元の色で描く", true), Col("background", "背景色", "#000000"),
             Ch("chars", "文字", new[] { "記号", "ブロック", "数字" }));
         // ---- 光 (追加) ----
-        F("filter.lensflare", "レンズフレア", "Icon.LightMode",
+        F("filter.lensflare", "レンズフレア", "Icon.Flare",
             T("x", "光源X", -99999.9, 99999.9, -200, 1, -2000, 2000), T("y", "光源Y", -99999.9, 99999.9, -150, 1, -2000, 2000),
             T("strength", "強さ (%)", 0, 400, 100, 1, 0, 200), T("size", "大きさ (%)", 1, 1000, 100, 1, 10, 300), Col("color", "光の色", "#FFD8A0"));
         F("filter.lightleak", "光漏れ", "Icon.LightMode",
             T("strength", "強さ (%)", 0, 200, 60, 1), T("speed", "動く速さ", 0, 10, 0.3, 2), T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
         // ---- 変形 (追加) ----
-        F("filter.swirl", "渦巻き", "Icon.Gradient",
+        F("filter.swirl", "渦巻き", "Icon.Cyclone",
             T("angle", "ねじれ (度)", -3600, 3600, 180, 1, -720, 720), T("radius", "範囲", 1, 16384, 300, 0, 1, 2000),
             T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000));
-        F("filter.bulge", "膨張・収縮", "Icon.Gradient",
+        F("filter.bulge", "膨張・収縮", "Icon.Bulge",
             T("amount", "強さ (− 縮む / + ふくらむ)", -100, 100, 50, 1), T("radius", "範囲", 1, 16384, 300, 0, 1, 2000),
             T("x", "中心X", -99999.9, 99999.9, 0, 1, -2000, 2000), T("y", "中心Y", -99999.9, 99999.9, 0, 1, -2000, 2000));
-        F("filter.fisheye", "魚眼レンズ", "Icon.Gradient",
+        F("filter.fisheye", "魚眼レンズ", "Icon.Camera",
             T("strength", "強さ (− 糸巻き・補正 / + 魚眼)", -100, 100, 50, 1));
-        F("filter.mirrortile", "ミラータイル", "Icon.GridOn",
+        F("filter.mirrortile", "ミラータイル", "Icon.Tile",
             T("countX", "横の数", 1, 50, 2, 0, 1, 10), T("countY", "縦の数", 1, 50, 2, 0, 1, 10), C("mirror", "交互に反転する", true));
         // ---- 時間・合成 ----
-        F("filter.strobe", "コマ落とし", "Icon.Movie", T("step", "何フレームごとに動かすか", 1, 600, 3, 0, 1, 30));
-        F("filter.trail", "残像", "Icon.Movie",
+        F("filter.strobe", "コマ落とし", "Icon.SlowMotion", T("step", "何フレームごとに動かすか", 1, 600, 3, 0, 1, 30));
+        F("filter.trail", "残像", "Icon.Trail",
             T("count", "残像の数", 1, 30, 5, 0), T("interval", "間隔 (フレーム)", 1, 60, 2, 0, 1, 10), T("fade", "薄くなる割合 (%)", 0, 100, 70, 1));
         F("filter.trackmatte", "トラックマット", "Icon.Image",
             T("layer", "マットのレイヤー (0 で 1 つ上)", 0, 1000, 0, 0, 0, 30),
             Ch("mode", "使い方", new[] { "アルファ (形で切り抜く)", "アルファ反転", "ルミナンス (明るさで切り抜く)", "ルミナンス反転" }));
         // ---- 生成 ----
-        F("filter.particles", "パーティクル", "Icon.Category",
+        F("filter.particles", "パーティクル", "Icon.Celebration",
             Ch("type", "種類", ParticleTypes), T("count", "数", 1, 2000, 80, 0, 1, 500), T("speed", "速さ (%)", 0, 1000, 100, 1, 0, 300),
             T("size", "大きさ (%)", 1, 1000, 100, 1, 10, 300), T("wind", "風 (横の流れ)", -1000, 1000, 0, 1, -300, 300),
             Col("color", "色 (空欄で種類ごとの色)", ""), T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
@@ -588,35 +592,39 @@ public static class EffectRegistry
             Ch("type", "種類", new[] { "集中線", "横のスピード線", "縦のスピード線" }), T("count", "本数", 1, 1000, 80, 0, 1, 300),
             T("inner", "空ける範囲 (%)", 0, 100, 45, 1), T("thickness", "太さ (%)", 1, 1000, 100, 1, 10, 300), Col("color", "線の色", "#FFFFFF"),
             C("animate", "毎フレーム変える", true), T("seed", "乱数シード", 0, 99999, 0, 0, 0, 100));
-        F("filter.frame", "枠", "Icon.BorderStyle",
+        F("filter.frame", "枠", "Icon.Frame",
             Ch("type", "種類", new[] { "額縁", "ポラロイド", "映画の黒帯", "角丸" }), T("width", "幅", 0, 4000, 30, 0, 0, 300),
             Col("color", "色", "#FFFFFF"), T("radius", "角の丸み", 0, 4000, 24, 0, 0, 300), C("shadow", "影を付ける", true));
 
         // ---- 音声のエフェクト ----
         void A(string id, string name, string icon, params ParamDefinition[] ps) =>
-            Register(new EffectDefinition { Id = id, Name = name, Category = EffectCategory.AudioFilter, Icon = icon, Color = "#7A7A7A", Params = ps });
+            Register(new EffectDefinition
+            {
+                Id = id, Name = name, Category = EffectCategory.AudioFilter, Icon = icon, Color = "#7A7A7A", Params = ps,
+                Description = EffectCatalog.Description(id), Keywords = EffectCatalog.Keywords(id, ps),
+            });
         A("audio.fade", "音声フェード", "Icon.VolumeUp", T("in", "イン", 0, 30, 0.5, 2), T("out", "アウト", 0, 30, 0.5, 2),
             // 等パワーは、2 つの音を重ねて切り替える (クロスフェード) ときに、つなぎ目で音量が下がらない
             new ParamDefinition { Key = "curve", Name = "カーブ", Kind = ParamKind.Choice, Choices = new[] { "直線", "等パワー (クロスフェード向け)", "なめらか (S 字)" } });
-        A("audio.echo", "エコー", "Icon.MusicNote", T("delay", "遅延 (ms)", 1, 2000, 250, 0, 1, 1000), T("feedback", "繰り返し", 0, 95, 40, 0), T("mix", "混ぜる量", 0, 100, 40, 0));
-        A("audio.eq", "イコライザ", "Icon.Tune", T("low", "低音 (dB)", -24, 24, 0, 1), T("mid", "中音 (dB)", -24, 24, 0, 1), T("high", "高音 (dB)", -24, 24, 0, 1));
-        A("audio.duck", "自動音量調整 (ダッキング)", "Icon.VolumeUp",
+        A("audio.echo", "エコー", "Icon.SpatialAudio", T("delay", "遅延 (ms)", 1, 2000, 250, 0, 1, 1000), T("feedback", "繰り返し", 0, 95, 40, 0), T("mix", "混ぜる量", 0, 100, 40, 0));
+        A("audio.eq", "イコライザ", "Icon.Equalizer", T("low", "低音 (dB)", -24, 24, 0, 1), T("mid", "中音 (dB)", -24, 24, 0, 1), T("high", "高音 (dB)", -24, 24, 0, 1));
+        A("audio.duck", "自動音量調整 (ダッキング)", "Icon.VolumeDown",
             T("amount", "下げる量 (dB)", 0, 60, 12, 1), T("threshold", "反応する大きさ (dB)", -80, 0, -40, 1),
             T("attack", "下げる速さ (秒)", 0.001, 5, 0.05, 3, 0.001, 1), T("release", "戻す速さ (秒)", 0.01, 10, 0.4, 2, 0.01, 3));
-        A("audio.reverb", "リバーブ", "Icon.MusicNote",
+        A("audio.reverb", "リバーブ", "Icon.Surround",
             T("room", "部屋の大きさ (%)", 0, 100, 60, 0), T("damping", "高音の吸収 (%)", 0, 100, 50, 0), T("mix", "混ぜる量 (%)", 0, 100, 30, 0),
             T("width", "広がり (%)", 0, 100, 100, 0), T("predelay", "初期反射までの時間 (ms)", 0, 200, 20, 0));
-        A("audio.compressor", "コンプレッサー", "Icon.VolumeUp",
+        A("audio.compressor", "コンプレッサー", "Icon.Compress",
             T("threshold", "しきい値 (dB)", -60, 0, -20, 1), T("ratio", "圧縮比 (:1)", 1, 20, 4, 1), T("attack", "アタック (ms)", 0.1, 200, 10, 1),
             T("release", "リリース (ms)", 5, 2000, 150, 0), T("knee", "ニー (dB)", 0, 24, 6, 1), T("makeup", "音量の持ち上げ (dB)", 0, 30, 0, 1));
         A("audio.limiter", "リミッター", "Icon.VolumeUp",
             T("ceiling", "上限 (dB)", -30, 0, -1, 1), T("gain", "入力の音量 (dB)", 0, 30, 0, 1), T("release", "戻す速さ (ms)", 5, 2000, 80, 0));
-        A("audio.gate", "ノイズゲート", "Icon.VolumeUp",
+        A("audio.gate", "ノイズゲート", "Icon.NoiseOff",
             T("threshold", "しきい値 (dB)", -90, 0, -45, 1), T("reduction", "下げる量 (dB)", 0, 90, 30, 1), T("attack", "開く速さ (ms)", 0.1, 100, 2, 1),
             T("hold", "保持 (ms)", 0, 1000, 60, 0), T("release", "閉じる速さ (ms)", 5, 2000, 150, 0));
-        A("audio.denoise", "ノイズ除去", "Icon.Tune",
+        A("audio.denoise", "ノイズ除去", "Icon.NoiseAware",
             T("amount", "強さ (%)", 0, 100, 60, 0), T("floor", "最大で下げる量 (dB)", 0, 60, 24, 1));
-        A("audio.pitch", "ピッチ変更", "Icon.MusicNote",
+        A("audio.pitch", "ピッチ変更", "Icon.GraphicEq",
             T("semitones", "半音", -24, 24, 0, 1, -12, 12), T("cents", "セント (半音の 1/100)", -100, 100, 0, 0), T("mix", "混ぜる量 (%)", 0, 100, 100, 0));
         A("audio.filter", "フィルタ (ローパス・ハイパス)", "Icon.Tune",
             new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = new[] { "ローパス (高音を切る)", "ハイパス (低音を切る)", "バンドパス", "ノッチ (1 つの音を消す)" } },

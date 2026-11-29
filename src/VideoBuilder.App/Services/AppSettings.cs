@@ -73,6 +73,8 @@ public sealed class AppSettings
     public bool AdaptivePlaybackResolution { get; set; } = true;
     public double DefaultObjectSeconds { get; set; } = 3;
     public List<string> RecentFiles { get; set; } = new();
+    /// <summary>最近追加したエフェクトの ID (新しい順)。エフェクトを追加する画面の「最近使った」に出す。</summary>
+    public List<string> RecentEffects { get; set; } = new();
     /// <summary>変更したショートカット (操作 ID → キー)。ここにない操作は既定のキー。</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new();
     public bool ShowWaveform { get; set; } = true;
@@ -117,6 +119,15 @@ public sealed class AppSettings
         RecentFiles.Remove(path);
         RecentFiles.Insert(0, path);
         if (RecentFiles.Count > 10) RecentFiles.RemoveRange(10, RecentFiles.Count - 10);
+        Save();
+    }
+
+    /// <summary>追加したエフェクトを「最近使った」の先頭にする。</summary>
+    public void AddRecentEffect(string id)
+    {
+        RecentEffects.Remove(id);
+        RecentEffects.Insert(0, id);
+        if (RecentEffects.Count > 10) RecentEffects.RemoveRange(10, RecentEffects.Count - 10);
         Save();
     }
 }

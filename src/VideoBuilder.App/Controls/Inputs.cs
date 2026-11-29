@@ -286,20 +286,43 @@ public static class Menus
 
     public static Separator Sep() => new();
 
+    /// <summary>エフェクトを追加する画面での分類。分類のないプラグインの効果は「プラグイン」、組み込みは「切り替え・その他」。</summary>
+    public static string GroupOf(EffectDefinition d) => d.Group ?? (EffectRegistry.IsBuiltin(d.Id) ? "切り替え・その他" : "プラグイン");
+
     /// <summary>
     /// エフェクトを追加するメニューの項目。分類 (EffectDefinition.Group) ごとのサブメニューにまとめる
     /// (分類のないプラグインの効果は「プラグイン」に入れる)。どれも分類がなければ (音声のエフェクトなど) 並べるだけ。
+    /// 先頭には、search を渡せば「検索して追加...」を、最近使ったエフェクトがあればそれを出す。項目のツールチップは説明。
     /// </summary>
-    public static IEnumerable<object> Effects(IEnumerable<EffectDefinition> defs, Action<EffectDefinition> add)
+    public static IEnumerable<object> Effects(IEnumerable<EffectDefinition> defs, Action<EffectDefinition> add, Action? search = null)
     {
         var list = defs.ToList();
-        object Leaf(EffectDefinition d) => Item(d.Name, d.Icon, () => add(d));
-        if (list.All(d => d.Group == null && EffectRegistry.IsBuiltin(d.Id))) return list.Select(Leaf).ToList();
-        string GroupOf(EffectDefinition d) => d.Group ?? (EffectRegistry.IsBuiltin(d.Id) ? "切り替え・その他" : "プラグイン");
+        void Add(EffectDefinition d)
+        {
+            Svc.Settings.AddRecentEffect(d.Id);
+            add(d);
+        }
+        object Leaf(EffectDefinition d)
+        {
+            var item = Item(d.Name, d.Icon, () => Add(d));
+            if (d.Description != null) ToolTip.SetTip(item, d.Description);
+            return item;
+        }
+        var head = new List<object>();
+        if (search != null) head.Add(Item("検索して追加...", "Search", search, Shortcuts.First("effect.add")));
+        var recent = Svc.Settings.RecentEffects.Select(id => list.FirstOrDefault(d => d.Id == id)).OfType<EffectDefinition>().Take(EffectPicker.RecentCount).ToList();
+        if (recent.Count > 0)
+        {
+            head.Add(Sep());
+            head.Add(new MenuItem { Header = "最近使った", IsEnabled = false, Icon = new Icon("History") });
+            head.AddRange(recent.Select(Leaf));
+        }
+        if (head.Count > 0) head.Add(Sep());
+        if (list.All(d => d.Group == null && EffectRegistry.IsBuiltin(d.Id))) return head.Concat(list.Select(Leaf)).ToList();
         var order = EffectRegistry.FilterGroups.ToList();
-        return list.GroupBy(GroupOf)
+        return head.Concat(list.GroupBy(GroupOf)
             .OrderBy(g => order.IndexOf(g.Key) is var i && i >= 0 ? i : order.Count)
-            .Select(g => (object)Sub(g.Key, null, g.Select(Leaf)))
+            .Select(g => (object)Sub(g.Key, null, g.Select(Leaf))))
             .ToList();
     }
 

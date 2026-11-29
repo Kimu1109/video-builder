@@ -150,6 +150,16 @@ public sealed class AdvancedWorkspace : IWorkspace
 
     public IEnumerable<Window> ToolWindows => new Window?[] { _timelineWindow, _settingsWindow }.Where(w => w is { IsVisible: true })!;
 
+    /// <summary>
+    /// 選んでいるオブジェクトにエフェクトを追加する画面 (検索付き) を開く。プロパティの「エフェクトを追加」ボタンのそばに開き、
+    /// ボタンが見えていなければタイムラインの上に開く。オブジェクトを選んでいなければ何もせず null。
+    /// </summary>
+    public EffectPicker? OpenEffectPicker()
+    {
+        if (_session.Primary is not { } o) return null;
+        return _settingsView.OpenEffectPicker() ?? EffectPicker.Show(Timeline, EffectRegistry.FiltersFor(o), f => _session.AddFilter(o, f.Id));
+    }
+
     public void ShowSettingsPanel()
     {
         if (_docked || _shell == null) return;

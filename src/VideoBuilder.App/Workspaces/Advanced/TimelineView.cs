@@ -205,7 +205,8 @@ public sealed class TimelineView : UserControl
         }
         menu.Items.Add(Menus.Sep());
         menu.Items.Add(Menus.Sub("エフェクトの追加", "AddBox",
-            Menus.Effects(EffectRegistry.FiltersFor(o), f => _session.AddFilter(o, f.Id))));
+            Menus.Effects(EffectRegistry.FiltersFor(o), f => _session.AddFilter(o, f.Id),
+                search: () => EffectPicker.Show(Canvas, EffectRegistry.FiltersFor(o), f => _session.AddFilter(o, f.Id), atPointer: true))));
         menu.Items.Add(Menus.Item("オブジェクトを有効にする", null, () =>
         {
             var targets = _session.WithGroup(_session.SelectedObjects.ToList());

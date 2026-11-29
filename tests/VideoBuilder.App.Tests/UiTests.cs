@@ -1068,6 +1068,35 @@ public class UiTests
     }
 
     [AvaloniaFact]
+    public void Shortcut_opens_the_effect_picker_and_enter_adds_the_effect_to_the_selected_object()
+    {
+        var w = Open();
+        var s = Svc.Session;
+        Assert.Null(w.Advanced.OpenEffectPicker());     // 何も選んでいなければ開かない
+        var o = s.AddObject(EffectRegistry.Text, 0, 0, 60)!;
+        s.Select(o.Id);
+        Pump();
+        Assert.Equal("Ctrl+F", Shortcuts.First("effect.add"));
+        var picker = w.Advanced.OpenEffectPicker();
+        Assert.NotNull(picker);
+        Pump();
+        Shot(w, "effect-picker-empty");
+        picker!.Query = "袋文字";
+        Pump();
+        Assert.Equal("filter.border", picker.Selected?.Id);
+        picker.Query = "ぼかし";
+        Pump();
+        Shot(w, "effect-picker-search");
+        picker.Query = "袋文字";
+        Pump();
+        var box = picker.GetVisualDescendants().OfType<TextBox>().Single();
+        box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        Pump();
+        Assert.NotNull(s.Scene.Find(o.Id)!.FindEffect("filter.border"));
+        Svc.Settings.RecentEffects.Clear();
+    }
+
+    [AvaloniaFact]
     public void User_given_names_are_not_translated()
     {
         var w = Open();
@@ -2230,6 +2259,7 @@ public class EffectMenuTests
     [AvaloniaFact]
     public void Filter_menu_is_grouped_by_category_and_lists_every_filter()
     {
+        Svc.Settings.RecentEffects.Clear();
         var items = Menus.Effects(EffectRegistry.Filters, _ => { }).Cast<MenuItem>().ToList();
         Assert.Equal(EffectRegistry.FilterGroups.Length, items.Count);
         int leaves = items.Sum(i => i.Items.Count);
@@ -2239,5 +2269,81 @@ public class EffectMenuTests
         var audio = Menus.Effects(EffectRegistry.AudioFilters, _ => { }).Cast<MenuItem>().ToList();
         Assert.Equal(EffectRegistry.AudioFilters.Count(), audio.Count);
         Assert.All(audio, a => Assert.Empty(a.Items));
+    }
+
+    [AvaloniaFact]
+    public void Filter_menu_shows_search_and_recently_used_first_and_descriptions_as_tooltips()
+    {
+        Svc.Settings.RecentEffects.Clear();
+        bool searched = false;
+        var added = new List<string>();
+        var items = Menus.Effects(EffectRegistry.Filters, d => added.Add(d.Id), () => searched = true).ToList();
+        var search = Assert.IsType<MenuItem>(items[0]);
+        Assert.Equal("検索して追加...", search.Header);
+        search.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.True(searched);
+
+        // 項目を選ぶと「最近使った」に入り、次に開いたときは先頭近くに出る
+        var color = items.OfType<MenuItem>().First(i => (string?)i.Header == "色");
+        var mono = color.Items.OfType<MenuItem>().First(i => (string?)i.Header == "単色化");
+        Assert.Equal(EffectRegistry.Get("filter.mono").Description, ToolTip.GetTip(mono));
+        mono.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(new[] { "filter.mono" }, added);
+        Assert.Equal("filter.mono", Svc.Settings.RecentEffects[0]);
+        var again = Menus.Effects(EffectRegistry.Filters, _ => { }).ToList();
+        var recentHeader = again.OfType<MenuItem>().First(i => (string?)i.Header == "最近使った");
+        Assert.False(recentHeader.IsEnabled);
+        Assert.Equal("単色化", (again[again.IndexOf(recentHeader) + 1] as MenuItem)?.Header);
+        Svc.Settings.RecentEffects.Clear();
+    }
+
+    [AvaloniaFact]
+    public void Every_effect_icon_exists()
+    {
+        foreach (var d in EffectRegistry.All)
+            Assert.True(Icons.Get(d.Icon) != null, $"{d.Id}: {d.Icon} がない");
+    }
+
+    [AvaloniaFact]
+    public void Picker_lists_groups_and_recent_and_filters_as_you_type()
+    {
+        Svc.Settings.RecentEffects.Clear();
+        Svc.Settings.AddRecentEffect("filter.glow");
+        var added = new List<string>();
+        var picker = new EffectPicker(EffectRegistry.Filters, d => added.Add(d.Id));
+        var w = new Window { Content = picker, Width = 500, Height = 700 };
+        w.Show();
+        Dispatcher.UIThread.RunJobs();
+        // 何も入力していないとき: 最近使ったもの + 分類ごとに全部
+        Assert.Equal("filter.glow", picker.Shown[0].Id);
+        Assert.Equal(EffectRegistry.Filters.Count() + 1, picker.Shown.Count);
+        Assert.Null(picker.Selected);
+
+        // 別名で探す: いちばん上が選ばれ、Enter で追加して閉じる
+        bool closed = false;
+        picker.CloseRequested += () => closed = true;
+        picker.Query = "グリーンバック";
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("filter.chromakey", picker.Shown[0].Id);
+        Assert.Equal("filter.chromakey", picker.Selected?.Id);
+        w.UpdateLayout();
+        Assert.Contains(picker.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == L.Format("「{0}」で一致", "グリーンバック"));   // 表示言語によらない
+        var box = picker.GetVisualDescendants().OfType<TextBox>().Single();
+        box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Down });
+        Assert.Equal(picker.Shown.Count > 1 ? picker.Shown[1].Id : "filter.chromakey", picker.Selected?.Id);
+        box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Up });
+        box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        Assert.Equal(new[] { "filter.chromakey" }, added);
+        Assert.True(closed);
+        Assert.Equal("filter.chromakey", Svc.Settings.RecentEffects[0]);
+
+        // 見つからないとき
+        picker.Query = "ぜったいにないことば";
+        Dispatcher.UIThread.RunJobs();
+        Assert.Empty(picker.Shown);
+        w.UpdateLayout();
+        Assert.Contains(picker.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == L.T("見つかりません。別の言葉で探してみてください。"));
+        w.Close();
+        Svc.Settings.RecentEffects.Clear();
     }
 }
