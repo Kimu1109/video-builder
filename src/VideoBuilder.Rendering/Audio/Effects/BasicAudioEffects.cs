@@ -1,27 +1,12 @@
 using VideoBuilder.Core;
+using VideoBuilder.Media;
 using VideoBuilder.Plugins;
 
 namespace VideoBuilder.Rendering;
 
-/// <summary>音声のエフェクト (組み込み + プラグイン) の実装の登録先。</summary>
+/// <summary>基本の音声エフェクト: フェード・イコライザー・エコー。</summary>
 public static partial class AudioEffects
 {
-    private static readonly Dictionary<string, IAudioEffect> Map = new();
-
-    static AudioEffects()
-    {
-        Register(new Fade());
-        Register(new Echo());
-        Register(new Equalizer());
-        RegisterMore();
-    }
-
-    /// <summary>自動音量調整 (ダッキング)。ほかの音声を見て音量を決めるので、AudioMixer が直接処理する。</summary>
-    public const string DuckId = "audio.duck";
-
-    public static void Register(IAudioEffect effect) { lock (Map) Map[effect.Id] = effect; }
-    public static IAudioEffect? Find(string id) { lock (Map) return Map.GetValueOrDefault(id); }
-
     /// <summary>音量のフェードイン・フェードアウト (秒)。</summary>
     private sealed class Fade : IAudioEffect
     {

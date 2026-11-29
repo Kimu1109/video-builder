@@ -1001,7 +1001,19 @@ video-builder/
 │  ├─ VideoBuilder.Editing/       # EditorSession, UndoStack, IEditCommand, StoryboardEditor
 │  ├─ VideoBuilder.Core/          # Project, Scene, TimelineObject, Effect, AnimatedValue, EffectRegistry
 │  │  └─ Storyboard/              # Storyboard (シンプル編集のモデル), StoryboardCompiler, StoryboardImport
-│  ├─ VideoBuilder.Rendering/     # RenderEngine, Effects, Generators (テキスト・図形), AudioMixer, Exporter
+│  ├─ VideoBuilder.Rendering/     # 描画・エフェクト・音声・出力 (名前空間はどれも VideoBuilder.Rendering)
+│  │  ├─ Engine/                  # RenderEngine, MediaCache, ObjectMotion
+│  │  ├─ Sources/                 # Generators (テキスト・図形), Shapes, VectorSources, TextAnimation
+│  │  ├─ Effects/                 # 映像のエフェクト (Effects。partial class)。Effects.cs が登録と入口
+│  │  │  ├─ Common/               # 共通の処理 (EffectHelpers, ColorMatrix) と GPU (SkSL) の共通部品 (GpuShaders)
+│  │  │  └─ Color/ Blur/ Light/ Outline/ Key/ Distort/ Mask/ Motion/ Texture/ Compositing/ Generate/ Transition/ Other/
+│  │  │                           # メニューの分類 (EffectRegistry.FilterGroups) ごと。*.Gpu.cs は GPU 描画のときの SkSL
+│  │  ├─ Pixels/                  # PixelOps, PixelBlend, PixelBlur, PixelResample, PixelPool, PixelFx/ (エフェクトのピクセル処理)
+│  │  ├─ Gpu/                     # GpuContext, GlFunctions, YuvTextures, AsyncReadback, GpuFrameImport, GpuYuvExport, Windows/ (Direct3D 11)
+│  │  ├─ Audio/                   # AudioMixer, Effects/ (音声のエフェクト)
+│  │  ├─ Export/                  # Exporter
+│  │  ├─ Plugins/                 # PluginLoader, PluginCommands
+│  │  └─ Diagnostics/             # Performance (計測), SetupBenchmark
 │  ├─ VideoBuilder.Media/         # VideoReader, AudioReader, MediaWriter, AudioOutput
 │  └─ VideoBuilder.Plugin.Abstractions/   # プラグイン用の公開インターフェース
 ├─ samples/
@@ -2534,7 +2546,7 @@ VOICEVOX 連携 (1.3.0) の「ポンポン置くモード...」:
 ### 22.45 トランジションの追加 (入りと出で別の動きをするもの)
 
 トランジション (`filter.transition`) に 59 種類 (番号 28〜86) を足した。番号はプロジェクトファイルに残るので末尾に足している。
-描画は `Effects.PairedTransition` (`src/VideoBuilder.Rendering/EffectsTransition.cs`)。
+描画は `Effects.PairedTransition` (`src/VideoBuilder.Rendering/Effects/Transition/PairedTransitions*.cs`)。
 
 | 分類 | 種類 | 内容 |
 |---|---|---|
@@ -2585,7 +2597,7 @@ VOICEVOX 連携 (1.3.0) の「ポンポン置くモード...」:
 ### 22.46 アニメーション効果の追加
 
 エフェクト「アニメーション効果」(`filter.anim`) に 15 種類 (番号 14〜28) と、どの種類にも効く設定を足した。
-描画は `src/VideoBuilder.Rendering/EffectsAnimation.cs`。
+描画は `src/VideoBuilder.Rendering/Effects/Motion/AnimationTypes.cs`。
 
 | 種類 | 内容 |
 |---|---|
@@ -2617,7 +2629,7 @@ VOICEVOX 連携 (1.3.0) の「ポンポン置くモード...」:
 ### 22.47 文字アニメーションの追加
 
 テキストの「文字の出し方」に 13 種類 (番号 5〜17) と、単位・順番・消え方を足した。
-時刻の計算は `src/VideoBuilder.Rendering/TextAnimation.cs`、文字の描き方は `Generators.RenderText` (`CharStyle`)。
+時刻の計算は `src/VideoBuilder.Rendering/Sources/TextAnimation.cs`、文字の描き方は `Generators.RenderText` (`CharStyle`)。
 
 | 種類 | 内容 |
 |---|---|
@@ -2673,7 +2685,7 @@ UI: パラメータ名をクリックしたときのメニューに「動き方 
 
 ### 22.49 フィルタの追加 (色・質感・光・変形・時間・合成・生成)
 
-フィルタを 27 種類足した。描画は `src/VideoBuilder.Rendering/EffectsFilters.cs`、時間・合成のものは `RenderEngine`。
+フィルタを 27 種類足した。描画は `src/VideoBuilder.Rendering/Effects/` の分類ごとのフォルダ、時間・合成のものは `RenderEngine`。
 エフェクトの追加メニューに「質感」「時間・合成」「生成」の分類を足した。
 
 | 分類 | フィルタ | 内容 |
@@ -2717,7 +2729,7 @@ UI: パラメータ名をクリックしたときのメニューに「動き方 
 
 ### 22.50 音声エフェクトの追加
 
-音声のエフェクトを 8 種類足した (`src/VideoBuilder.Rendering/AudioEffectsMore.cs`)。どれもブロックごとに呼ばれ、続きの状態を持ち、続いていないブロック (シーク・再生開始の直後) では作り直す。
+音声のエフェクトを 8 種類足した (`src/VideoBuilder.Rendering/Audio/Effects/`)。どれもブロックごとに呼ばれ、続きの状態を持ち、続いていないブロック (シーク・再生開始の直後) では作り直す。
 
 | エフェクト | 内容 |
 |---|---|
@@ -2876,7 +2888,7 @@ SkiaSharp 3 以降の Linux x64 版は、Spectre の対策として `-mretpoline
 ### 22.54 GPU 描画で SkSL を使う (SkiaSharp 3、検証中)
 
 SkiaSharp 2.88 では SKRuntimeEffect (SkSL) が描画時に落ちたので、ピクセルを直接扱う効果は GPU 描画中も絵を読み戻して CPU で処理していた
-(GPU が描き終えるのを待ち、写して、また GPU に送る)。SkiaSharp 3 では GPU で動くので、読み戻さずに GPU のまま処理する (`EffectsGpu.cs`)。
+(GPU が描き終えるのを待ち、写して、また GPU に送る)。SkiaSharp 3 では GPU で動くので、読み戻さずに GPU のまま処理する (`Effects/Common/GpuShaders.cs` と、各分類の `*.Gpu.cs`)。
 SkSL は CPU 描画では高速化されていない (22.53) ので、CPU 描画ではこれまでどおり C# の処理を使う。
 
 | 項目 | 内容 |
