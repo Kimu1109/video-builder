@@ -204,6 +204,10 @@ public sealed class EffectPicker : Border
     {
         var picker = new EffectPicker(defs, add);
         var flyout = new Flyout { Content = picker, Placement = atPointer ? PlacementMode.Pointer : PlacementMode.BottomEdgeAlignedRight };
+        // Linux (X11): ポップアップを別のウィンドウにせず、ウィンドウの中 (オーバーレイ) に出す。
+        // X11 のポップアップはキーボードのフォーカスを持てない (override-redirect) ので、Avalonia の IME (fcitx5 / IBus) が
+        // 働かず、検索欄で日本語が入力できない (英字のまま入る) ため。設計書 22.67
+        if (OperatingSystem.IsLinux()) flyout.Popup.ShouldUseOverlayLayer = true;
         picker.CloseRequested += () => flyout.Hide();
         flyout.Opened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(picker.FocusSearch);
         flyout.ShowAt(anchor, atPointer);
