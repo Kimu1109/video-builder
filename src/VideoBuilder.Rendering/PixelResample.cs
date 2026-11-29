@@ -127,23 +127,20 @@ public static unsafe class PixelResample
                         uint* d = (uint*)(o + (long)y * rowBytes);
                         var zero = Vector128<int>.Zero;
                         var max = Vector128.Create(255);
+                        var alphaIndex = Vector128.Create(3);
                         for (int i = 0; i < ow; i++)
                         {
                             // 横で 2^(14-6) = 256 倍、縦で 2^14 倍になっている → 2^22 で割る
                             var acc = r0[i] * w0 + r1[i] * w1 + r2[i] * w2 + r3[i] * w3;
                             var v = Vector128.ShiftRightArithmetic(acc + Vector128.Create(1 << 21), 22);
                             v = Vector128.Min(Vector128.Max(v, zero), max);
-                            int a = v.GetElement(3);
                             int cov = cX[i] * covY;   // 0〜65536
                             if (opacity != 255) cov = (cov * opacity + 127) / 255;
-                            if (cov != 65536)
-                            {
-                                v = Vector128.ShiftRightArithmetic(v * cov + Vector128.Create(1 << 15), 16);
-                                a = v.GetElement(3);
-                            }
-                            // 拡大で色がアルファを超えることがあるので (負の重み)、乗算済みとして正しい値に収める
-                            int b = Math.Min(v.GetElement(0), a), g = Math.Min(v.GetElement(1), a), rr = Math.Min(v.GetElement(2), a);
-                            d[i] = (uint)(b | g << 8 | rr << 16 | a << 24);
+                            if (cov != 65536) v = Vector128.ShiftRightArithmetic(v * cov + Vector128.Create(1 << 15), 16);
+                            // 拡大で色がアルファを超えることがあるので (負の重み)、乗算済みとして正しい値に収める。
+                            // アルファを 4 成分に並べて比べ (アルファ自身は変わらない)、成分を取り出さずに 8 ビットへ詰める
+                            v = Vector128.Min(v, Vector128.Shuffle(v, alphaIndex));
+                            d[i] = Pack(v);
                         }
                     }
                 });
@@ -174,9 +171,19 @@ public static unsafe class PixelResample
         }
     }
 
-    /// <summary>BGRA の 1 ピクセルを、4 つの int (B, G, R, A) にする。</summary>
+    /// <summary>
+    /// BGRA の 1 ピクセルを、4 つの int (B, G, R, A) にする。
+    /// 1 成分ずつ取り出して詰めるかわりに、32 ビットのまま読んで 2 回広げる (ARM64 は UXTL 2 つ、x64 は PMOVZXBD 1 つ)。
+    /// </summary>
     private static Vector128<int> Pixel(uint p) =>
-        Vector128.Create((int)(p & 0xFF), (int)(p >> 8 & 0xFF), (int)(p >> 16 & 0xFF), (int)(p >> 24));
+        Vector128.WidenLower(Vector128.WidenLower(Vector128.CreateScalarUnsafe(p).AsByte())).AsInt32();
+
+    /// <summary>0〜255 に収まった 4 つの int (B, G, R, A) を、BGRA の 1 ピクセルに詰める (Pixel の逆)。</summary>
+    private static uint Pack(Vector128<int> v)
+    {
+        var w = Vector128.Narrow(v, v);                    // int → ushort (値は 0〜255 なので切れない)
+        return Vector128.Narrow(w, w).AsUInt32().ToScalar();   // ushort → byte
+    }
 
     /// <summary>等倍の絵を、描画先を横帯に分けて複数スレッドで重ねる。</summary>
     private static bool DrawSpriteParallelAt(SKCanvas canvas, SKPixmap target, SKImage image, int x, int y, SKPaint paint)
