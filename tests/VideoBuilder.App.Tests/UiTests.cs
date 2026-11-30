@@ -1135,6 +1135,93 @@ public class UiTests
     }
 
     [AvaloniaFact]
+    public void Animation_shape_and_text_animation_are_chosen_from_category_menus()
+    {
+        var w = Open();
+        var s = Svc.Session;
+        var settings = w.GetVisualDescendants().OfType<ObjectSettingsView>().Single();
+        GroupedChoiceBox Box(string name) => settings.GetVisualDescendants().OfType<GroupedChoiceBox>()
+            .Single(b => b.IsEffectivelyVisible && b.Names.Contains(name));
+
+        // 図形の種類
+        var shape = s.AddObject(EffectRegistry.Shape, 0, 0, 60)!;
+        s.Select(shape.Id);
+        Pump();
+        var menu = Box("ハート").OpenMenu();
+        Pump();
+        Assert.Equal(new[] { "検索...", "基本の形", "多角形・その他の形", "矢印・記号", "吹き出し" }, menu.Items.OfType<MenuItem>().Select(i => (string?)i.Header));
+        var bubble = menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == "吹き出し").Items.OfType<MenuItem>().First();
+        bubble.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        Pump();
+        Assert.Equal(Array.IndexOf(EffectRegistry.ShapeTypes, "吹き出し (四角)"), s.Scene.Find(shape.Id)!.Main.GetInt("type"));
+
+        // アニメーション効果の種類
+        s.AddFilter(s.Scene.Find(shape.Id)!, "filter.anim");
+        Pump();
+        var picker = Box("手ぶれ").OpenPicker();
+        Pump();
+        picker.Query = "ケンバーンズ";
+        Pump();
+        picker.Choose(picker.Selected);
+        Pump();
+        Assert.Equal(Array.IndexOf(EffectRegistry.AnimationTypes, "ゆっくりズーム・パン"), s.Scene.Find(shape.Id)!.FindEffect("filter.anim")!.GetInt("type"));
+
+        // 文字の出し方: 「なし」は分類に入れず先頭に
+        var text = s.AddObject(EffectRegistry.Text, 1, 0, 60)!;
+        s.Select(text.Id);
+        Pump();
+        menu = Box("カラオケ (色が変わる)").OpenMenu();
+        Pump();
+        Assert.Equal(new[] { "検索...", "なし", "1 文字ずつ登場", "方向から登場", "特殊な出し方" }, menu.Items.OfType<MenuItem>().Select(i => (string?)i.Header));
+        menu.Close();
+        Pump();
+    }
+
+    [AvaloniaFact]
+    public void Shortcut_dialog_groups_and_searches_actions_and_updates_menus_at_once()
+    {
+        var w = Open();
+        var d = new ShortcutDialog();
+        try
+        {
+            d.Show(w);
+            Pump();
+            Shot(d, "shortcut-dialog");
+            Assert.Equal(new[] { "ファイル", "編集", "再生・移動", "出力範囲", "表示", "簡単編集" }, d.ShownGroups);
+            Assert.Equal(Shortcuts.All.Count, d.ShownIds.Count);
+            Assert.All(Shortcuts.All, c => Assert.NotEqual("その他", ShortcutDialog.GroupOf(c)));
+
+            // 名前・キーで探す
+            d.Query = "分割";
+            Pump();
+            Assert.Equal(new[] { "edit.split" }, d.ShownIds);
+            d.Query = "ctrl+s";
+            Pump();
+            Assert.Contains("file.save", d.ShownIds);
+            Assert.DoesNotContain("edit.split", d.ShownIds);
+            d.Query = "存在しない操作";
+            Pump();
+            Assert.Empty(d.ShownIds);
+            d.Query = "";
+
+            // キーを変えると、メニューに出るキーもすぐ変わる
+            d.StartCapture("edit.split");
+            d.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.K });
+            Pump();
+            Assert.Equal("K", Shortcuts.GesturesOf("edit.split"));
+            var split = Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(w).OfType<MenuItem>().First(m => (string?)m.Header == "現在位置で分割");
+            Assert.Equal(new KeyGesture(Key.K), split.InputGesture);
+        }
+        finally
+        {
+            d.Close();
+            Shortcuts.Reset();
+            w.RefreshMenus();
+        }
+    }
+
+    [AvaloniaFact]
     public void Transition_type_is_chosen_from_category_menu_or_search()
     {
         var w = Open();
@@ -1144,7 +1231,7 @@ public class UiTests
         s.Select(o.Id);
         Pump();
         var settings = w.GetVisualDescendants().OfType<ObjectSettingsView>().Single();
-        var boxes = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible).ToList();
+        var boxes = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible && b.Names.Contains("ページめくり")).ToList();
         Assert.Equal(2, boxes.Count);       // 種類・アウトの種類
         var type = boxes[0];
         Assert.Equal(0, type.SelectedIndex);     // フェード
@@ -1172,7 +1259,7 @@ public class UiTests
         Assert.Equal(0, s.Scene.Find(o.Id)!.FindEffect("filter.transition")!.GetInt("type"));
 
         // 検索: 別名で探して Enter で決める
-        type = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible).First();
+        type = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible && b.Names.Contains("ページめくり")).First();
         var picker = type.OpenPicker();
         Pump();
         Assert.Equal(0, picker.Selected);     // 何も入力していなければ、今の選択肢を選んでおく
@@ -1185,7 +1272,7 @@ public class UiTests
         Assert.Equal(Array.IndexOf(EffectRegistry.TransitionTypes, "黒で切り替え (暗転)"), s.Scene.Find(o.Id)!.FindEffect("filter.transition")!.GetInt("type"));
 
         // アウトの種類は「インと同じ」が分類の外 (メニューの先頭) に出る
-        var outMenu = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible).Last().OpenMenu();
+        var outMenu = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible && b.Names.Contains("ページめくり")).Last().OpenMenu();
         Pump();
         Assert.Equal("インと同じ", outMenu.Items.OfType<MenuItem>().ElementAt(1).Header);
         outMenu.Close();
