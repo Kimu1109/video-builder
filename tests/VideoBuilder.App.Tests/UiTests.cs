@@ -2576,10 +2576,12 @@ public class EffectMenuTests
         Assert.Equal(EffectRegistry.FilterGroups.Length, EffectRegistry.FilterGroups.Select(Menus.GroupIcon).Distinct().Count());
         Assert.All(EffectRegistry.FilterGroups.Append("プラグイン"), g => Assert.True(Icons.Get(Menus.GroupIcon(g)) != null, g));
 
-        // 音声のエフェクトは分類がないので、サブメニューにせず並べる
+        // 音声のエフェクトも分類のサブメニューにまとめる (22.73)。分類の順は AudioGroups のとおり
         var audio = Menus.Effects(EffectRegistry.AudioFilters, _ => { }).Cast<MenuItem>().ToList();
-        Assert.Equal(EffectRegistry.AudioFilters.Count(), audio.Count);
-        Assert.All(audio, a => Assert.Empty(a.Items));
+        Assert.Equal(EffectRegistry.AudioGroups.Length, audio.Count);
+        Assert.Equal(EffectRegistry.AudioFilters.Count(), audio.Sum(a => a.Items.Count));
+        Assert.Equal(EffectRegistry.AudioGroups.Select(L.T), audio.Select(a => L.T(a.Header?.ToString())));
+        Assert.All(EffectRegistry.AudioGroups, g => Assert.True(Icons.Get(Menus.GroupIcon(g)) != null, g));
     }
 
     [AvaloniaFact]

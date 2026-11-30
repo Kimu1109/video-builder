@@ -98,6 +98,8 @@ public static class EffectRegistry
     public const string Video = "builtin.video";
     public const string Image = "builtin.image";
     public const string Audio = "builtin.audio";
+    /// <summary>音を作る (ノイズ・トーン・ピー音)。ファイルを使わない音声のオブジェクト。</summary>
+    public const string Sound = "builtin.sound";
     public const string Text = "builtin.text";
     public const string Shape = "builtin.shape";
     public const string Vector = "builtin.vector";
@@ -144,6 +146,18 @@ public static class EffectRegistry
                 T("speed", "再生速度", 10, 800, 100, 1),
                 C("loop", "ループ再生"),
                 new ParamDefinition { Key = "file", Name = "ファイル", Kind = ParamKind.File, FileExtensions = AudioExtensions.Concat(VideoExtensions).ToArray() },
+            },
+        });
+        Register(new EffectDefinition
+        {
+            Id = Sound, Name = "音を作る (ノイズ・ピー音など)", Category = EffectCategory.AudioSource, Icon = "Icon.GraphicEq", Color = "#A5503A",
+            Params = new[]
+            {
+                new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = SoundTypes, Default = 0 },
+                new ParamDefinition { Key = "frequency", Name = "周波数 (Hz)", Min = 20, Max = 20000, Default = 440, Decimals = 0, SoftMin = 20, SoftMax = 4000,
+                    ShowWhenKey = "type", ShowWhenValues = new[] { 7, 8, 9, 10 } },
+                new ParamDefinition { Key = "hum", Name = "電源の周波数", Kind = ParamKind.Choice, Choices = HumChoices, ShowWhenKey = "type", ShowWhenValues = new[] { 6 } },
+                T("level", "大きさ (dB)", -80, 0, -12, 1, -60, 0),
             },
         });
         Register(new EffectDefinition
@@ -605,7 +619,7 @@ public static class EffectRegistry
         void A(string id, string name, string icon, params ParamDefinition[] ps) =>
             Register(new EffectDefinition
             {
-                Id = id, Name = name, Category = EffectCategory.AudioFilter, Icon = icon, Color = "#7A7A7A", Params = ps,
+                Id = id, Name = name, Category = EffectCategory.AudioFilter, Icon = icon, Color = "#7A7A7A", Params = ps, Group = AudioGroupOf(id),
                 Description = EffectCatalog.Description(id), Keywords = EffectCatalog.Keywords(id, ps),
             });
         A("audio.fade", "音声フェード", "Icon.VolumeUp", T("in", "イン", 0, 30, 0.5, 2), T("out", "アウト", 0, 30, 0.5, 2),
@@ -636,6 +650,37 @@ public static class EffectRegistry
             T("frequency", "周波数 (Hz)", 20, 20000, 1000, 0, 20, 10000), T("q", "鋭さ (Q)", 0.1, 20, 0.71, 2, 0.1, 10), C("steep", "急な傾き (24 dB/oct)"));
         A("audio.loudness", "ラウドネスの正規化", "Icon.VolumeUp",
             T("target", "目標 (LUFS)", -60, 0, -14, 1, -30, -5), T("maxGain", "最大で上げる量 (dB)", 0, 40, 20, 1));
+        // ---- 22.73 で足したもの (番号・選択肢はプロジェクトファイルに残るので、増やすときは末尾に足す) ----
+        A("audio.noise", "ノイズを加える", "Icon.GraphicEq",
+            Ch("type", "種類", NoiseTypes),
+            new ParamDefinition { Key = "hum", Name = "電源の周波数", Kind = ParamKind.Choice, Choices = HumChoices, ShowWhenKey = "type", ShowWhenValues = new[] { 6 } },
+            T("level", "大きさ (dB)", -80, 0, -30, 1, -60, 0), T("width", "広がり (%)", 0, 100, 100, 0),
+            C("follow", "元の音が鳴っている間だけ加える"));
+        A("audio.bitcrush", "ビットクラッシャー (ローファイ)", "Icon.GraphicEq",
+            T("bits", "ビット数", 1, 16, 8, 0), T("rate", "サンプルレート (Hz)", 500, 48000, 8000, 0, 1000, 22050), T("mix", "混ぜる量 (%)", 0, 100, 100, 0));
+        A("audio.voice", "声の変化 (ボイスチェンジャー)", "Icon.SpatialAudio",
+            Ch("type", "種類", VoiceTypes), T("strength", "強さ (%)", 0, 100, 100, 0));
+        A("audio.monotoboth", "片側の音を両方に", "Icon.Surround",
+            Ch("source", "使う音", new[] { "自動 (音の大きい方)", "左だけ使う", "右だけ使う", "左右を混ぜる (モノラル)" }));
+        A("audio.distortion", "ディストーション (歪み)", "Icon.GraphicEq",
+            Ch("type", "種類", new[] { "オーバードライブ (柔らかい)", "ディストーション (硬い)", "ファズ" }),
+            T("drive", "歪み (%)", 0, 100, 50, 0), T("tone", "音色 (明るさ %)", 0, 100, 50, 0), T("output", "出力 (dB)", -30, 12, -6, 1), T("mix", "混ぜる量 (%)", 0, 100, 100, 0));
+        A("audio.deesser", "ディエッサー (サ行を抑える)", "Icon.NoiseAware",
+            T("threshold", "しきい値 (dB)", -60, 0, -30, 1), T("amount", "最大で下げる量 (dB)", 0, 24, 8, 1), T("frequency", "周波数 (Hz)", 2000, 12000, 6000, 0));
+        A("audio.chorus", "コーラス", "Icon.Surround",
+            T("rate", "速さ (Hz)", 0.05, 5, 0.8, 2), T("depth", "深さ (ms)", 0, 10, 3, 1), T("delay", "遅れ (ms)", 5, 40, 15, 1), T("mix", "混ぜる量 (%)", 0, 100, 50, 0), T("width", "広がり (%)", 0, 100, 100, 0));
+        A("audio.flanger", "フランジャー / フェイザー", "Icon.Surround",
+            Ch("type", "種類", new[] { "フランジャー", "フェイザー" }),
+            T("rate", "速さ (Hz)", 0.02, 5, 0.3, 2), T("depth", "深さ (%)", 0, 100, 70, 0), T("feedback", "繰り返し (%)", -95, 95, 50, 0), T("mix", "混ぜる量 (%)", 0, 100, 50, 0));
+        A("audio.tremolo", "トレモロ (音量の揺れ)", "Icon.VolumeUp",
+            T("rate", "速さ (Hz)", 0.1, 20, 5, 2), T("depth", "深さ (%)", 0, 100, 50, 0), Ch("shape", "形", LfoShapes));
+        A("audio.vibrato", "ビブラート (音の高さの揺れ)", "Icon.GraphicEq",
+            T("rate", "速さ (Hz)", 0.1, 14, 5, 2), T("depth", "深さ (セント)", 0, 200, 30, 0));
+        A("audio.autopan", "オートパン (左右に揺らす)", "Icon.Surround",
+            T("rate", "速さ (Hz)", 0.02, 10, 0.5, 2), T("depth", "深さ (%)", 0, 100, 100, 0), Ch("shape", "形", LfoShapes));
+        A("audio.stereo", "ステレオの広がり・左右", "Icon.Surround",
+            T("width", "広がり (%)", 0, 200, 100, 0), C("swap", "左右を入れ替える"),
+            Ch("invert", "位相の反転", new[] { "しない", "左", "右", "両方" }));
         Builtin = Map.Keys.ToHashSet();
     }
 
@@ -700,6 +745,31 @@ public static class EffectRegistry
     };
     /// <summary>パーティクルの種類。</summary>
     public static readonly string[] ParticleTypes = { "紙吹雪", "雪", "雨", "火花", "泡", "きらめき" };
+
+    /// <summary>ノイズの種類 (「ノイズを加える」と「音を作る」の先頭 7 つ)。</summary>
+    public static readonly string[] NoiseTypes = { "ホワイトノイズ", "ピンクノイズ", "ブラウンノイズ", "ブルーノイズ", "テープのヒス", "レコードのプチプチ", "ハム (電源のブーン)" };
+    /// <summary>「音を作る」の種類。0〜6 はノイズ (NoiseTypes)、7〜10 は音の高さを決める波、11 はピー音 (1 kHz のサイン波)。</summary>
+    public static readonly string[] SoundTypes = NoiseTypes.Concat(new[] { "サイン波", "矩形波", "のこぎり波", "三角波", "ピー音 (放送禁止音)" }).ToArray();
+    public static readonly string[] HumChoices = { "50 Hz (東日本)", "60 Hz (西日本)" };
+    public static readonly string[] LfoShapes = { "サイン", "三角", "矩形" };
+    /// <summary>声の変化の種類。</summary>
+    public static readonly string[] VoiceTypes = { "電話", "無線機", "ラジオ", "メガホン", "ロボット", "宇宙人", "水中", "洞窟", "壁の向こう", "ヘリウム (高い声)", "低い声" };
+
+    /// <summary>音声エフェクトの分類 (メニューの並び順)。</summary>
+    public static readonly string[] AudioGroups = { "音量・ダイナミクス", "音色", "空間", "声の加工", "揺れ", "ステレオ", "ノイズ・ローファイ", "修復" };
+
+    private static string AudioGroupOf(string id) => id switch
+    {
+        "audio.fade" or "audio.compressor" or "audio.limiter" or "audio.loudness" or "audio.duck" => "音量・ダイナミクス",
+        "audio.eq" or "audio.filter" or "audio.distortion" => "音色",
+        "audio.echo" or "audio.reverb" => "空間",
+        "audio.pitch" or "audio.voice" => "声の加工",
+        "audio.chorus" or "audio.flanger" or "audio.tremolo" or "audio.vibrato" or "audio.autopan" => "揺れ",
+        "audio.monotoboth" or "audio.stereo" => "ステレオ",
+        "audio.noise" or "audio.bitcrush" => "ノイズ・ローファイ",
+        "audio.gate" or "audio.denoise" or "audio.deesser" => "修復",
+        _ => "修復",
+    };
 
     private static string FilterGroupOf(string id) => id switch
     {

@@ -79,7 +79,7 @@ public sealed class EffectPicker : Border
             }
             if (grouped)
             {
-                var order = EffectRegistry.FilterGroups.ToList();
+                var order = EffectRegistry.FilterGroups.Concat(EffectRegistry.AudioGroups).ToList();
                 foreach (var g in _defs.GroupBy(Menus.GroupOf).OrderBy(g => order.IndexOf(g.Key) is var i && i >= 0 ? i : order.Count))
                 {
                     Header(g.Key, Menus.GroupIcon(g.Key));

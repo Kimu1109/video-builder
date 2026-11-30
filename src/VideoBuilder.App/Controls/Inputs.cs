@@ -304,12 +304,21 @@ public static class Menus
         "時間・合成" => "Layers",
         "生成" => "Celebration",
         "切り替え・その他" => "Transition",
+        // 音声のエフェクトの分類
+        "音量・ダイナミクス" => "VolumeUp",
+        "音色" => "Equalizer",
+        "空間" => "Surround",
+        "声の加工" => "SpatialAudio",
+        "揺れ" => "GraphicEq",
+        "ステレオ" => "Surround",
+        "ノイズ・ローファイ" => "NoiseAware",
+        "修復" => "NoiseOff",
         _ => "Extension",
     };
 
     /// <summary>
     /// エフェクトを追加するメニューの項目。分類 (EffectDefinition.Group) ごとのサブメニューにまとめる
-    /// (分類のないプラグインの効果は「プラグイン」に入れる)。どれも分類がなければ (音声のエフェクトなど) 並べるだけ。
+    /// (分類のないプラグインの効果は「プラグイン」に入れる)。どれも分類がなければ並べるだけ。
     /// AviUtl のように分類のサブメニューから選ぶのが主で、検索は先頭の「検索...」からすぐ開ける (設計書 22.68)。
     /// 先頭には、search を渡せば「検索...」を、最近使ったエフェクトがあれば「最近使った」のサブメニューを出す。
     /// 分類のサブメニューにはアイコン (GroupIcon) を付ける。項目のツールチップは説明。
@@ -334,7 +343,7 @@ public static class Menus
         if (recent.Count > 0) head.Add(Sub("最近使った", "History", recent.Select(Leaf)));
         if (head.Count > 0) head.Add(Sep());
         if (list.All(d => d.Group == null && EffectRegistry.IsBuiltin(d.Id))) return head.Concat(list.Select(Leaf)).ToList();
-        var order = EffectRegistry.FilterGroups.ToList();
+        var order = EffectRegistry.FilterGroups.Concat(EffectRegistry.AudioGroups).ToList();
         return head.Concat(list.GroupBy(GroupOf)
             .OrderBy(g => order.IndexOf(g.Key) is var i && i >= 0 ? i : order.Count)
             .Select(g => (object)Sub(g.Key, GroupIcon(g.Key), g.Select(Leaf))))

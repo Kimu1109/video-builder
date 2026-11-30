@@ -24,6 +24,14 @@ public static class Labels
             case EffectRegistry.SceneRef:
                 var sc = Svc.Session.Project.FindScene(main.GetString("scene"));
                 return sc != null ? L.Format("シーン [{0}]", Scene(sc)) : DefName();
+            case EffectRegistry.Sound:
+            {
+                // 「音 [ピンクノイズ]」「音 [サイン波 440 Hz]」のように、何の音かを出す
+                int type = Math.Clamp(main.GetInt("type"), 0, EffectRegistry.SoundTypes.Length - 1);
+                string name = L.T(EffectRegistry.SoundTypes[type]);
+                if (type is >= 7 and <= 10) name += $" {main.Eval("frequency", o.Bounds, o.Start):0} Hz";
+                return L.Format("音 [{0}]", name);
+            }
             case EffectRegistry.Shape:
                 return L.T($"図形 [{EffectRegistry.ShapeTypes[Math.Clamp(main.GetInt("type"), 0, EffectRegistry.ShapeTypes.Length - 1)]}]");
         }
