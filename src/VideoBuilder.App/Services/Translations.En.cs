@@ -1589,5 +1589,8 @@ internal static class TranslationsEn
         ("立体・めくり (3D)", "3D and page turns"),
         ("動いて登場", "Animated entrances"),
         ("特殊効果", "Special effects"),
+        ("フォントを検索 (名前の一部)", "Search fonts (part of the name)"),
+        ("日本語のフォントだけ", "Japanese fonts only"),
+        ("すべてのフォント", "All fonts"),
     };
 }

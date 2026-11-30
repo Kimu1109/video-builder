@@ -45,6 +45,29 @@ public static class Generators
         }
     }
 
+    private static readonly Dictionary<string, bool> JapaneseSupport = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// family が日本語 (ひらがな・カタカナ・漢字) を持っているか。フォントを選ぶ画面の「日本語のフォントだけ」と見本の文字に使う。
+    /// 見つからないフォントは false。結果は覚えておく。
+    /// </summary>
+    public static bool SupportsJapanese(string family)
+    {
+        lock (JapaneseSupport)
+            if (JapaneseSupport.TryGetValue(family, out var known)) return known;
+        bool ok;
+        lock (Bundled) ok = Bundled.TryGetValue(family, out var b) && b.Regular.ContainsGlyphs("あア亜");
+        if (!ok)
+        {
+            // SkiaSharp は同じフォントの包みを使い回すので、ここでは Dispose しない
+            var face = SKFontManager.Default.MatchFamily(family);
+            // 名前が同じかは比べない (Windows では、日本語の名前で探して英語の名前が返ることがある)。一覧 (FontFamilies) の名前で呼ぶ前提
+            ok = face != null && face.ContainsGlyphs("あア亜");
+        }
+        lock (JapaneseSupport) JapaneseSupport[family] = ok;
+        return ok;
+    }
+
     private readonly record struct Run(string Text, SKTypeface Face, float Width);
 
     /// <summary>
