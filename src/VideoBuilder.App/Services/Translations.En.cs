@@ -1579,5 +1579,15 @@ internal static class TranslationsEn
         ("音の高さを変える (速さは変えない)。", "Changes the pitch (without changing speed)."),
         ("高音や低音を切る (こもった音・電話の声など)。", "Cuts treble or bass (muffled sound, telephone voice, etc.)."),
         ("音量の聞こえ方 (ラウドネス) を、目標の大きさにそろえる。", "Matches perceived loudness to a target level."),
+        ("(クリップによって違う)", "(differs between clips)"),
+        ("検索 (名前・別名)", "Search (name or alias)"),
+        ("フェード・暗転", "Fade and dip to color"),
+        ("ワイプ", "Wipe"),
+        ("形・図形のワイプ", "Shape wipes"),
+        ("スライド・プッシュ", "Slide and push"),
+        ("ズーム・回転", "Zoom and rotate"),
+        ("立体・めくり (3D)", "3D and page turns"),
+        ("動いて登場", "Animated entrances"),
+        ("特殊効果", "Special effects"),
     };
 }

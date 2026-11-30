@@ -1068,6 +1068,64 @@ public class UiTests
     }
 
     [AvaloniaFact]
+    public void Transition_type_is_chosen_from_category_menu_or_search()
+    {
+        var w = Open();
+        var s = Svc.Session;
+        var o = s.AddObject(EffectRegistry.Text, 0, 0, 60)!;
+        s.AddFilter(o, "filter.transition");
+        s.Select(o.Id);
+        Pump();
+        var settings = w.GetVisualDescendants().OfType<ObjectSettingsView>().Single();
+        var boxes = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().ToList();
+        Assert.Equal(2, boxes.Count);       // 種類・アウトの種類
+        var type = boxes[0];
+        Assert.Equal(0, type.SelectedIndex);     // フェード
+        type.FindAncestorOfType<ScrollViewer>()?.ScrollToEnd();
+        Pump();
+        Shot(w, "transition-box");
+
+        // メニュー: 先頭に「検索...」、その下に分類。今の選択肢のある分類は太字、項目には印
+        var menu = type.OpenMenu();
+        Pump();
+        Shot(w, "transition-menu");
+        var items = menu.Items.OfType<MenuItem>().ToList();
+        Assert.Equal("検索...", items[0].Header);
+        Assert.Equal(TransitionCatalog.Groups.Select(g => g.Name), items.Skip(1).Select(i => (string?)i.Header));
+        Assert.Equal(FontWeight.SemiBold, items[1].FontWeight);
+        Assert.True(items[1].Items.OfType<MenuItem>().First().IsChecked);
+        var page = items.First(i => ((string?)i.Header)!.StartsWith("立体")).Items.OfType<MenuItem>().First(i => (string?)i.Header == "ページめくり");
+        page.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        Pump();
+        var fx = s.Scene.Find(o.Id)!.FindEffect("filter.transition")!;
+        Assert.Equal(Array.IndexOf(EffectRegistry.TransitionTypes, "ページめくり"), fx.GetInt("type"));
+        s.Undo();
+        Pump();
+        Assert.Equal(0, s.Scene.Find(o.Id)!.FindEffect("filter.transition")!.GetInt("type"));
+
+        // 検索: 別名で探して Enter で決める
+        type = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().First();
+        var picker = type.OpenPicker();
+        Pump();
+        Assert.Equal(0, picker.Selected);     // 何も入力していなければ、今の選択肢を選んでおく
+        picker.Query = "ブラックアウト";
+        Pump();
+        Shot(w, "transition-search");
+        Assert.Equal("黒で切り替え (暗転)", EffectRegistry.TransitionTypes[picker.Selected]);
+        picker.GetVisualDescendants().OfType<TextBox>().Single().RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        Pump();
+        Assert.Equal(Array.IndexOf(EffectRegistry.TransitionTypes, "黒で切り替え (暗転)"), s.Scene.Find(o.Id)!.FindEffect("filter.transition")!.GetInt("type"));
+
+        // アウトの種類は「インと同じ」が分類の外 (メニューの先頭) に出る
+        var outMenu = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Last().OpenMenu();
+        Pump();
+        Assert.Equal("インと同じ", outMenu.Items.OfType<MenuItem>().ElementAt(1).Header);
+        outMenu.Close();
+        Pump();
+    }
+
+    [AvaloniaFact]
     public void Add_effect_button_opens_the_category_menu_with_search_at_the_top()
     {
         var w = Open();
@@ -1947,6 +2005,41 @@ public class UiTests
         Assert.Contains(w.Simple.Panel.GetVisualDescendants().OfType<Button>(), b => (b.Content as string) == "素材の付け替え...");
         ed.Select(ed.Board!.Clips[0].Id); Pump();
         Assert.DoesNotContain(L.T("ファイルが見つかりません。移動したときは、付け替えてください。"), Texts());
+    }
+
+    [AvaloniaFact]
+    public void Clip_transition_is_chosen_from_category_menu_with_none_at_the_top()
+    {
+        var w = OpenSimple();
+        var ed = Svc.Storyboard;
+        ed.AddClips(new[] { ColorTitle("#FF0000"), ColorTitle("#00FF00") });
+        ed.Select(ed.Board!.Clips[1].Id);
+        Pump();
+        var box = w.Simple.Panel.GetVisualDescendants().OfType<GroupedChoiceBox>().Single();
+        var menu = box.OpenMenu();
+        Pump();
+        var items = menu.Items.OfType<MenuItem>().ToList();
+        Assert.Equal(new[] { "検索...", "なし" }, items.Take(2).Select(i => (string?)i.Header));
+        var wipe = items.Single(i => (string?)i.Header == "ワイプ").Items.OfType<MenuItem>().First();
+        Assert.Equal("ワイプ (左から)", wipe.Header);
+        wipe.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        Pump();
+        Assert.Equal(2, ed.Board!.Clips[1].Transition);     // 0 = なし なので、TransitionTypes の番号 + 1
+
+        // 2 つを選んで種類が違えば空欄、選ぶと両方に付く
+        ed.ToggleSelect(ed.Board.Clips[0].Id);
+        Pump();
+        box = w.Simple.Panel.GetVisualDescendants().OfType<GroupedChoiceBox>().Single();
+        Assert.Equal(-1, box.SelectedIndex);
+        var picker = box.OpenPicker();
+        Pump();
+        picker.Query = "ハート";
+        Pump();
+        picker.Choose(picker.Selected);
+        Pump();
+        int heart = Array.IndexOf(EffectRegistry.TransitionTypes, "ハート型ワイプ") + 1;
+        Assert.All(ed.Board.Clips, c => Assert.Equal(heart, c.Transition));
     }
 
     [AvaloniaFact]
