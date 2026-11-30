@@ -134,7 +134,8 @@ public sealed class TimelineView : UserControl
         }
         menu.Items.Add(Menus.Sub("オブジェクトを追加", "AddBox", media));
         menu.Items.Add(Menus.Sub("調整レイヤーを追加", "Filter",
-            Menus.Effects(EffectRegistry.Filters, f => _session.AddObject(f.Id, hit.Layer, hit.Frame, len))));
+            Menus.Effects(EffectRegistry.Filters, f => _session.AddObject(f.Id, hit.Layer, hit.Frame, len),
+                search: () => EffectPicker.Show(Canvas, EffectRegistry.Filters, f => _session.AddObject(f.Id, hit.Layer, hit.Frame, len), atPointer: true))));
         var templates = Svc.Templates.List();
         var templateItems = new List<object>();
         foreach (var group in templates.GroupBy(t => t.Category))

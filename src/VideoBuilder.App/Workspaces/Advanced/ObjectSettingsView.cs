@@ -101,6 +101,22 @@ public sealed class ObjectSettingsView : UserControl
         return EffectPicker.Show(button, EffectRegistry.FiltersFor(o), f => { var t = Target; if (t != null) _session.AddFilter(t, f.Id); });
     }
 
+    /// <summary>
+    /// 「エフェクトを追加」ボタンのメニュー (AviUtl 形式: 先頭に「検索...」、その下に分類のサブメニュー) を開く。
+    /// 「検索...」を選ぶと検索付きの画面 (EffectPicker) をボタンのそばに開く。オブジェクトを選んでいなければ null。設計書 22.68
+    /// </summary>
+    public ContextMenu? OpenEffectMenu()
+    {
+        var o = Target;
+        if (o == null || _addButton is not { } button) return null;
+        void Add(EffectDefinition f) { var t = Target; if (t != null) _session.AddFilter(t, f.Id); }
+        var menu = new ContextMenu { Placement = PlacementMode.BottomEdgeAlignedRight };
+        foreach (var item in Menus.Effects(EffectRegistry.FiltersFor(o), Add, search: () => OpenEffectPicker()))
+            menu.Items.Add(item);
+        menu.Open(button);
+        return menu;
+    }
+
     private void Sync()
     {
         var o = Target;
@@ -349,7 +365,7 @@ public sealed class ObjectSettingsView : UserControl
 
         var def = o.Definition;
         var add = new IconButton("AddBox", "エフェクトを追加");
-        add.Click += (_, _) => OpenEffectPicker();
+        add.Click += (_, _) => OpenEffectMenu();
         _addButton = add;
         DockPanel.SetDock(add, Dock.Right);
         _header.Children.Add(add);

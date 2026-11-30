@@ -1477,7 +1477,7 @@ internal static class TranslationsEn
         ("見つかりません。別の言葉で探してみてください。", "Nothing found. Try different words."),
         ("最近使った", "Recently used"),
         ("すべて", "All"),
-        ("検索して追加...", "Search and add..."),
+        ("検索...", "Search..."),
         ("エフェクトを検索して追加", "Search and add an effect"),
         ("「{0}」で一致", "Matches \"{0}\""),
         ("明るさ・コントラスト・色相・彩度などを調整する。", "Adjusts brightness, contrast, hue, saturation and more."),

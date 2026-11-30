@@ -1068,6 +1068,44 @@ public class UiTests
     }
 
     [AvaloniaFact]
+    public void Add_effect_button_opens_the_category_menu_with_search_at_the_top()
+    {
+        var w = Open();
+        var s = Svc.Session;
+        Svc.Settings.RecentEffects.Clear();
+        var o = s.AddObject(EffectRegistry.Text, 0, 0, 60)!;
+        s.Select(o.Id);
+        Pump();
+        var settings = w.GetVisualDescendants().OfType<ObjectSettingsView>().Single();
+        var menu = settings.OpenEffectMenu();
+        Assert.NotNull(menu);
+        Pump();
+        Shot(w, "effect-menu");
+        // AviUtl 形式の分類のメニューが主で、先頭の「検索...」から検索の画面を開ける
+        var items = menu!.Items.OfType<MenuItem>().ToList();
+        Assert.Equal("検索...", items[0].Header);
+        Assert.Equal(EffectRegistry.FilterGroups[0], items[1].Header);
+        // 分類から選んで追加する
+        var mono = items.First(i => (string?)i.Header == "色").Items.OfType<MenuItem>().First(i => (string?)i.Header == "単色化");
+        mono.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Pump();
+        Assert.NotNull(s.Scene.Find(o.Id)!.FindEffect("filter.mono"));
+        menu.Close();
+        Pump();
+        // 「検索...」で検索の画面が開く
+        menu = settings.OpenEffectMenu()!;
+        Pump();
+        menu.Items.OfType<MenuItem>().First().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        Pump();
+        Assert.NotEmpty(w.GetVisualDescendants().OfType<EffectPicker>().Concat(TopLevelPickers(w)));
+        Svc.Settings.RecentEffects.Clear();
+    }
+
+    private static IEnumerable<EffectPicker> TopLevelPickers(Window w) =>
+        Avalonia.Controls.Primitives.OverlayLayer.GetOverlayLayer(w)?.GetVisualDescendants().OfType<EffectPicker>() ?? Enumerable.Empty<EffectPicker>();
+
+    [AvaloniaFact]
     public void Shortcut_opens_the_effect_picker_and_enter_adds_the_effect_to_the_selected_object()
     {
         var w = Open();
@@ -2266,6 +2304,10 @@ public class EffectMenuTests
         Assert.Equal(EffectRegistry.FilterGroups.Length, items.Count);
         int leaves = items.Sum(i => i.Items.Count);
         Assert.Equal(EffectRegistry.Filters.Count(), leaves);
+        // 分類のサブメニューにはアイコンを付ける (どれも違うアイコン)
+        Assert.All(items, i => Assert.NotNull(i.Icon));
+        Assert.Equal(EffectRegistry.FilterGroups.Length, EffectRegistry.FilterGroups.Select(Menus.GroupIcon).Distinct().Count());
+        Assert.All(EffectRegistry.FilterGroups.Append("プラグイン"), g => Assert.True(Icons.Get(Menus.GroupIcon(g)) != null, g));
 
         // 音声のエフェクトは分類がないので、サブメニューにせず並べる
         var audio = Menus.Effects(EffectRegistry.AudioFilters, _ => { }).Cast<MenuItem>().ToList();
@@ -2281,7 +2323,9 @@ public class EffectMenuTests
         var added = new List<string>();
         var items = Menus.Effects(EffectRegistry.Filters, d => added.Add(d.Id), () => searched = true).ToList();
         var search = Assert.IsType<MenuItem>(items[0]);
-        Assert.Equal("検索して追加...", search.Header);
+        Assert.Equal("検索...", search.Header);
+        Assert.IsType<Separator>(items[1]);        // 検索のすぐ下に分類が並ぶ (最近使ったものがないとき)
+        Assert.Equal("色", (items[2] as MenuItem)?.Header);
         search.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         Assert.True(searched);
 
@@ -2293,9 +2337,10 @@ public class EffectMenuTests
         Assert.Equal(new[] { "filter.mono" }, added);
         Assert.Equal("filter.mono", Svc.Settings.RecentEffects[0]);
         var again = Menus.Effects(EffectRegistry.Filters, _ => { }).ToList();
-        var recentHeader = again.OfType<MenuItem>().First(i => (string?)i.Header == "最近使った");
-        Assert.False(recentHeader.IsEnabled);
-        Assert.Equal("単色化", (again[again.IndexOf(recentHeader) + 1] as MenuItem)?.Header);
+        // 「最近使った」は 1 行のサブメニューにまとめ、分類の一覧を押し下げない
+        var recent = again.OfType<MenuItem>().First(i => (string?)i.Header == "最近使った");
+        Assert.Equal("単色化", (recent.Items[0] as MenuItem)?.Header);
+        Assert.Equal(new[] { "最近使った", "色" }, again.Where(i => i is MenuItem).Take(2).Select(i => (string?)((MenuItem)i).Header));
         Svc.Settings.RecentEffects.Clear();
     }
 
