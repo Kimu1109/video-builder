@@ -361,6 +361,125 @@ public sealed class EditorSession
         SelectMany(Array.Empty<string>());
     }
 
+    /// <summary>選んでいるもの (連結しているものも) を複製して、すぐ後ろに置く。空いていなければ下のレイヤーに置く。</summary>
+    public void DuplicateSelected()
+    {
+        var targets = WithGroup(SelectedObjects.ToList());
+        if (targets.Count == 0) return;
+        Insert(targets, targets.Min(o => o.Layer), targets.Max(o => o.End) + 1, "オブジェクトの複製");
+    }
+
+    /// <summary>
+    /// 選んでいるものを削除して、空いた時間を詰める (リップル削除)。同じレイヤーの後ろのオブジェクトを前へずらす。
+    /// 連結しているもの (動画と音声など) は、ずれないよう同じだけ動かす。
+    /// </summary>
+    public void DeleteSelectedAndClose()
+    {
+        var targets = WithGroup(SelectedObjects.ToList());
+        if (targets.Count == 0) return;
+        var removedIds = targets.Select(o => o.Id).ToHashSet();
+        var removedByLayer = targets.GroupBy(o => o.Layer).ToDictionary(g => g.Key, g => g.Select(o => (o.Start, o.End)).ToList());
+        var rest = Scene.Objects.Where(o => !removedIds.Contains(o.Id) && !Scene.GetLayer(o.Layer).Locked).ToList();
+        // 各オブジェクトを、同じレイヤーで前にあった削除分だけ前へ
+        var shift = rest.ToDictionary(o => o.Id, o => removedByLayer.TryGetValue(o.Layer, out var r) ? r.Where(x => x.End < o.Start).Sum(x => x.End - x.Start + 1) : 0);
+        // 連結しているものは、いちばん少ないずらし方にそろえる (絵と音がずれないように)
+        foreach (var g in rest.Where(o => o.GroupId != null).GroupBy(o => o.GroupId))
+        {
+            var members = WithGroup(g.ToList());
+            int min = members.Min(m => shift.GetValueOrDefault(m.Id));
+            foreach (var m in members) if (shift.ContainsKey(m.Id)) shift[m.Id] = min;
+        }
+        Edit("削除して詰める", () =>
+        {
+            foreach (var o in targets) Scene.Objects.Remove(o);
+            // 前から順に動かし、前のものに重なるときはそこで止める
+            foreach (var layer in rest.GroupBy(o => o.Layer))
+            {
+                int prevEnd = -1;
+                foreach (var o in layer.OrderBy(o => o.Start))
+                {
+                    int d = Math.Min(shift[o.Id], o.Start - prevEnd - 1);
+                    if (d > 0) o.SetRange(o.Start - d, o.End - d);
+                    prevEnd = o.End;
+                }
+            }
+        });
+        SelectMany(Array.Empty<string>());
+    }
+
+    /// <summary>
+    /// コピーしたものを layer / frame に挿入し、そのレイヤーの frame から後ろにあるものを、挿入した長さだけ後ろへずらす。
+    /// ずらすと重なってしまうときは何もせず false を返す。
+    /// </summary>
+    public bool PasteInsert(int layer, int frame)
+    {
+        if (_clipboard.Count == 0) return false;
+        int minLayer = _clipboard.Min(o => o.Layer), minStart = _clipboard.Min(o => o.Start);
+        int span = _clipboard.Max(o => o.End) - minStart + 1;
+        var layers = _clipboard.Select(o => o.Layer - minLayer + Math.Max(0, layer)).ToHashSet();
+        var movers = WithGroup(Scene.Objects.Where(o => layers.Contains(o.Layer) && o.Start >= frame && !Scene.GetLayer(o.Layer).Locked).ToList());
+        var moverIds = movers.Select(o => o.Id).ToHashSet();
+        if (movers.Any(o => Scene.GetLayer(o.Layer).Locked || !Scene.IsFree(o.Layer, o.Start + span, o.End + span, moverIds))) return false;
+        Edit("挿入して貼り付け", () =>
+        {
+            foreach (var o in movers) o.SetRange(o.Start + span, o.End + span);
+            Insert(_clipboard, layer, frame, "挿入して貼り付け");
+        });
+        return true;
+    }
+
+    /// <summary>レイヤーの名前を変える。空ならもとの「レイヤー n」に戻す。</summary>
+    public void RenameLayer(int layer, string name) =>
+        Edit("レイヤーの名前の変更", () => Scene.EditLayer(layer).Name = name.Trim());
+
+    /// <summary>
+    /// layer の位置に空のレイヤーを入れ、そこから下を 1 つずつ下げる。いちばん下のレイヤーにオブジェクトがあれば false。
+    /// 親のレイヤーの指定 (番号) も合わせて直す。
+    /// </summary>
+    public bool InsertLayer(int layer)
+    {
+        if (Scene.Objects.Any(o => o.Layer == Scene.LayerCount - 1)) return false;
+        Edit("レイヤーの挿入", () => ShiftLayers(layer, +1));
+        return true;
+    }
+
+    /// <summary>layer を、その上のオブジェクトごと削除し、下のレイヤーを 1 つずつ上げる。</summary>
+    public void DeleteLayer(int layer)
+    {
+        Edit("レイヤーの削除", () =>
+        {
+            Scene.Objects.RemoveAll(o => o.Layer == layer);
+            ShiftLayers(layer + 1, -1);
+        });
+        PruneSelection();
+    }
+
+    /// <summary>from から下のレイヤー (オブジェクト・レイヤーの設定・親の番号) を delta だけずらす。Edit の中で呼ぶ。</summary>
+    private void ShiftLayers(int from, int delta)
+    {
+        foreach (var o in Scene.Objects)
+        {
+            if (o.Layer >= from) o.Layer += delta;
+            // 親のレイヤーは 1 始まりの番号 (0 はなし)。消したレイヤーを親にしていたら、なしにする
+            if (o.Draw?.Tracks.GetValueOrDefault("parent") is { } parent)
+                for (int i = 0; i < parent.Values.Count; i++)
+                {
+                    int p = (int)Math.Round(parent.Values[i]) - 1;
+                    if (p < 0) continue;
+                    if (delta < 0 && p == from - 1) parent.Values[i] = 0;
+                    else if (p >= from) parent.Values[i] = p + delta + 1;
+                }
+        }
+        var layers = Scene.Layers.ToList();
+        Scene.Layers.Clear();
+        foreach (var (k, v) in layers)
+        {
+            if (delta < 0 && k == from - 1) continue;   // 消したレイヤーの設定
+            int nk = k >= from ? k + delta : k;
+            if (nk >= 0 && nk < Scene.LayerCount) Scene.Layers[nk] = v;
+        }
+    }
+
     public void CopySelected()
     {
         var targets = WithGroup(SelectedObjects.ToList());

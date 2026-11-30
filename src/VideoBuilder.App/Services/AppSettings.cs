@@ -23,6 +23,8 @@ public sealed class AppSettings
     public EditorMode EditorMode { get; set; } = EditorMode.Advanced;
     /// <summary>パフォーマンスチェックモード (プレビューの描画時間・FPS・出力の内訳などを表示する)。</summary>
     public bool PerformanceMode { get; set; }
+    /// <summary>パフォーマンスの詳細の窓を開いたまま終了したか (次の起動でも開く)。</summary>
+    public bool PerformanceWindowOpen { get; set; }
     public ThemeMode Theme { get; set; } = ThemeMode.System;
     public AccentMode Accent { get; set; } = AccentMode.System;
     public string CustomAccent { get; set; } = "#2F80ED";
@@ -73,6 +75,14 @@ public sealed class AppSettings
     public bool AdaptivePlaybackResolution { get; set; } = true;
     public double DefaultObjectSeconds { get; set; } = 3;
     public List<string> RecentFiles { get; set; } = new();
+    /// <summary>メインウィンドウの大きさ・位置・最大化 (次に起動したときに戻す)。0 なら既定の大きさ。</summary>
+    public double WindowWidth { get; set; }
+    public double WindowHeight { get; set; }
+    public int? WindowX { get; set; }
+    public int? WindowY { get; set; }
+    public bool WindowMaximized { get; set; }
+    /// <summary>ファイルを選ぶ画面で、用途ごとに前回使ったフォルダ (PickerFolders)。</summary>
+    public Dictionary<string, string> LastFolders { get; set; } = new();
     /// <summary>最近追加したエフェクトの ID (新しい順)。エフェクトを追加する画面の「最近使った」に出す。</summary>
     public List<string> RecentEffects { get; set; } = new();
     /// <summary>最近選んだフォント (新しい順。フォントを選ぶ画面の先頭に出す)。</summary>

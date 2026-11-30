@@ -82,7 +82,10 @@ public sealed class ExportDialog : DialogBase
         _close = AddButton("閉じる", () => { if (_cancel != null) _cancel.Cancel(); else Close(); });
         _start = AddButton("出力", Start, accent: true, icon: "Output");
 
-        var baseName = session.FilePath != null ? Path.ChangeExtension(session.FilePath, null) : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "output");
+        // 保存していないプロジェクトは、前回出力したフォルダ (なければ「ビデオ」) に出す
+        var lastDir = Svc.Settings.LastFolders.GetValueOrDefault("export");
+        var outDir = !string.IsNullOrEmpty(lastDir) && Directory.Exists(lastDir) ? lastDir : Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+        var baseName = session.FilePath != null ? Path.ChangeExtension(session.FilePath, null) : Path.Combine(outDir, "output");
         _path.Text = baseName + ".mp4";
         FixExtension();
         UpdateOptions();
@@ -144,8 +147,10 @@ public sealed class ExportDialog : DialogBase
             Title = "出力先", DefaultExtension = f.Extension,
             SuggestedFileName = Path.GetFileName(_path.Text ?? "output." + f.Extension),
             FileTypeChoices = new[] { new FilePickerFileType(f.Name) { Patterns = new[] { "*." + f.Extension } } },
+            SuggestedStartLocation = await PickerFolders.StartAsync(StorageProvider, "export"),
         });
         var path = file?.TryGetLocalPath();
+        PickerFolders.Remember("export", path);
         if (path != null) { _path.Text = path; _overwriteConfirmedPath = path; }   // 上書きの確認はファイルを選ぶ画面で済んでいる
     }
 
@@ -167,6 +172,7 @@ public sealed class ExportDialog : DialogBase
             if (answer != "上書き") return;
             _overwriteConfirmedPath = path;
         }
+        PickerFolders.Remember("export", Path.GetFullPath(path));
         Svc.Preview.Stop();
 
         var stats = Svc.Performance.BeginExport();

@@ -19,7 +19,7 @@ public sealed class ClipPanel : UserControl
 {
     private readonly StoryboardEditor _editor = Svc.Storyboard;
     private readonly EditorSession _session = Svc.Session;
-    private readonly StackPanel _body = new() { Margin = new Thickness(12), Spacing = 6 };
+    private readonly StackPanel _body = new() { Margin = new Thickness(12, 12, 20, 12), Spacing = 6 };   // 右はスクロールバーが重なる分を空ける
     private string? _shownId, _shownState;
     // この欄から変えている間は、作り直さない (入力中の欄が消えないように)
     private bool _applying;
@@ -209,15 +209,32 @@ public sealed class ClipPanel : UserControl
         return b;
     }
 
-    private static ColorPicker ColorBox(string value, Action<string> changed)
+    /// <summary>
+    /// 色を選ぶボタン。枠の付いた色見本と 16 進の値を出す (詳細編集のプロパティと同じ)。
+    /// 以前は ColorPicker の見本だけで、白い文字色が明るい背景に溶けて見えなかった。
+    /// </summary>
+    private static Button ColorBox(string value, Action<string> changed)
     {
-        var picker = new ColorPicker
+        if (!Color.TryParse(value, out var c)) c = Colors.White;
+        var swatch = new Border { Width = 28, Height = 16, BorderThickness = new Thickness(1), Background = new SolidColorBrush(c) };
+        swatch[!Border.BorderBrushProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Border.Strong");
+        var hex = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}" };
+        hex.Classes.Add("mono");
+        var button = new Button
         {
-            Color = Color.TryParse(value, out var c) ? c : Colors.White, IsAlphaEnabled = false, IsAlphaVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(4, 2),
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { swatch, hex } },
         };
-        picker.ColorChanged += (_, e) => changed($"#{e.NewColor.R:X2}{e.NewColor.G:X2}{e.NewColor.B:X2}");
-        return picker;
+        var view = new ColorView { Color = c, IsAlphaEnabled = false, IsAlphaVisible = false, Width = 320 };
+        view.ColorChanged += (_, e) =>
+        {
+            var v = $"#{e.NewColor.R:X2}{e.NewColor.G:X2}{e.NewColor.B:X2}";
+            swatch.Background = new SolidColorBrush(e.NewColor);
+            hex.Text = v;
+            changed(v);
+        };
+        button.Flyout = new Flyout { Content = view, Placement = Avalonia.Controls.PlacementMode.BottomEdgeAlignedLeft };
+        return button;
     }
 
     private static CheckBox Check(string text, bool value, Action<bool> changed)

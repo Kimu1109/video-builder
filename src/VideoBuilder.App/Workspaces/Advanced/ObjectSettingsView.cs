@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using VideoBuilder.App.Controls;
 using VideoBuilder.App.Services;
 using VideoBuilder.App.Views;
@@ -439,7 +440,8 @@ public sealed class ObjectSettingsView : UserControl
         string collapseKey = index + "/" + def.Id;
 
         var rows = new StackPanel { Margin = new Thickness(8, 4, 18, 8), Spacing = 2 };
-        foreach (var p in def.Params)
+        // 文字の入力欄は、いちばんよく触るので先頭に出す (以前は飾りの設定の下にあり、毎回スクロールが要った)
+        foreach (var p in def.Params.OrderBy(p => p.Kind == ParamKind.MultilineText ? 0 : 1))
         {
             var row = Exposable(BuildParam(MainSlot(index), p), index, p);
             rows.Children.Add(row);
@@ -588,8 +590,16 @@ public sealed class ObjectSettingsView : UserControl
         var right = new NumberBox { Minimum = p.Min, Maximum = p.Max, Decimals = p.Decimals };
         var leftSlider = new MiniSlider { Minimum = p.SliderMin, Maximum = p.SliderMax, Margin = new Thickness(4, 0) };
         var rightSlider = new MiniSlider { Minimum = p.SliderMin, Maximum = p.SliderMax, Margin = new Thickness(4, 0) };
-        var name = new Button { Content = Caption(slot, p.Name), Width = 96, Padding = new Thickness(2, 0), Focusable = false };
-        ToolTip.SetTip(name, "クリックで移動方法を選択");
+        // 名前が長いと切れて読めないので、後ろの「(秒)」などの補足は外し、それでも長ければ縮めて収める。元の名前はヒントに出す
+        string shortName = p.Name.Length > 7 && p.Name.LastIndexOf(" (", StringComparison.Ordinal) is > 0 and var cut ? p.Name[..cut] : p.Name;
+        var caption = Caption(slot, shortName);
+        var name = new Button
+        {
+            Content = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = caption },
+            Width = 96, Padding = new Thickness(3, 0), Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Center,
+        };
+        string Hint(string action) => shortName == p.Name && !slot.Verbatim ? L.T(action) : L.T(p.Name) + "\n" + L.T(action);
+        ToolTip.SetTip(name, L.Verbatim(Hint("クリックで移動方法を選択")));
 
         AnimatedValue? Track() => slot.Effect()?.Tracks.GetValueOrDefault(p.Key);
         int Index(bool isRight)
@@ -656,7 +666,7 @@ public sealed class ObjectSettingsView : UserControl
             string modeName = t.Custom != null ? Interpolators.Find(t.Custom)?.DisplayName ?? $"{t.Custom} (プラグインがありません)" : ModeName(t.Mode);
             if (t.Ease != null) modeName += " / " + L.T(EasingDialog.KindNames[(int)t.Ease.Kind]);
             if (t.SectionEases?.Any(e => e != null) == true) modeName += " / " + L.T("区間ごとの動き方あり");
-            ToolTip.SetTip(name, moving ? $"移動方法: {modeName}" : "クリックで移動方法を選択");
+            ToolTip.SetTip(name, L.Verbatim(moving ? (shortName == p.Name ? "" : L.T(p.Name) + "\n") + L.T($"移動方法: {modeName}") : Hint("クリックで移動方法を選択")));
         });
         return grid;
     }
@@ -781,6 +791,20 @@ public sealed class ObjectSettingsView : UserControl
         return combo;
     }
 
+    /// <summary>
+    /// 今の表示で最初の複数行の入力欄 (テキストの文字) へ移り、全体を選ぶ。プレビューでダブルクリックしたときに使う。
+    /// 入力欄がなければ false。
+    /// </summary>
+    public bool FocusText()
+    {
+        var box = _current?.Body.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(b => b.AcceptsReturn && b.IsEffectivelyVisible);
+        if (box == null) return false;
+        box.BringIntoView();
+        box.Focus();
+        box.SelectAll();
+        return true;
+    }
+
     private Control BuildText(Slot slot, ParamDefinition p, bool multiline)
     {
         var box = new TextBox();
@@ -872,8 +896,10 @@ public sealed class ObjectSettingsView : UserControl
                     new FilePickerFileType(p.Name) { Patterns = p.FileExtensions.Select(x => "*." + x).ToArray() },
                     FilePickerFileTypes.All,
                 },
+                SuggestedStartLocation = await PickerFolders.StartAsync(top.StorageProvider, "media"),
             });
             var path = files.FirstOrDefault()?.TryGetLocalPath();
+            PickerFolders.Remember("media", path);
             if (path != null) SetValue(slot, p.Key, path);
         };
         _refreshers.Add(() =>

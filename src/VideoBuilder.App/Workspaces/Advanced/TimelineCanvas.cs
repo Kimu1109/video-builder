@@ -172,6 +172,9 @@ public sealed class TimelineCanvas : Control
     private static readonly Avalonia.Media.Immutable.ImmutableSolidColorBrush Highlight = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Colors.White, 0.18);
     private static readonly Avalonia.Media.Immutable.ImmutableSolidColorBrush WaveBrush = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Colors.White, 0.45);
     private static readonly IPen KeyLinePen = new Avalonia.Media.Immutable.ImmutablePen(new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Colors.White, 0.7));
+    // 付いているエフェクトの印 (オブジェクトの色の上に、少し暗い地で白い文字)
+    private static readonly Avalonia.Media.Immutable.ImmutableSolidColorBrush FxBack = new(Colors.Black, 0.28);
+    private static readonly Avalonia.Media.Immutable.ImmutableSolidColorBrush FxBrush = new(Colors.White, 0.92);
     private static readonly IPen WavePen = new Avalonia.Media.Immutable.ImmutablePen(WaveBrush);
     private static readonly Geometry Diamond = CreateDiamond();
 
@@ -380,6 +383,17 @@ public sealed class TimelineCanvas : Control
                     }
                     var label = Text(Labels.Object(o), Brushes.White);
                     ctx.DrawText(label, new Point(tx, y + (lh - 1 - label.Height) / 2));
+                    // 付いているエフェクト: 名前の後ろに「fx モザイク, ぼかし」と小さく出す (付いていることが一目で分かるように)
+                    var filters = o.Effects.Where(e => !ReferenceEquals(e, o.Main) && e.Definition.Category is EffectCategory.Filter or EffectCategory.AudioFilter).ToList();
+                    if (filters.Count > 0 && rect.Right - (tx + label.Width) > 30)
+                    {
+                        var names = string.Join(", ", filters.Select(e => L.T(e.Definition.Name)));
+                        var fx = Text("fx " + names, FxBrush, 10);
+                        double fxX = tx + label.Width + 8;
+                        var box = new Rect(fxX - 3, y + (lh - 1 - fx.Height) / 2 - 1, fx.Width + 6, fx.Height + 2);
+                        ctx.FillRectangle(FxBack, box, 3);
+                        ctx.DrawText(fx, new Point(fxX, box.Y + 1));
+                    }
                 }
             }
             // 中間点: 縦線 + ひし形

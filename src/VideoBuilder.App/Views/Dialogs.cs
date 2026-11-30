@@ -94,6 +94,8 @@ public sealed class ProjectSettingsDialog : DialogBase
     private static readonly string[] Rates = { "24", "24000/1001", "25", "30", "30000/1001", "50", "60", "60000/1001" };
 
     public ProjectSettings? Result { get; private set; }
+    /// <summary>フレームレートを変えても再生時間を保つか (オブジェクトのフレーム位置を合わせる)。</summary>
+    public bool KeepTime { get; private set; }
 
     public ProjectSettingsDialog(ProjectSettings current, bool isNew) : base(isNew ? "新規プロジェクト" : "プロジェクト設定", 400)
     {
@@ -119,10 +121,14 @@ public sealed class ProjectSettingsDialog : DialogBase
         }));
         Body.Children.Add(Row("フレームレート", rate));
         Body.Children.Add(Row("音声サンプルレート", sample));
+        CheckBox? keep = null;
         if (!isNew)
         {
-            var note = new TextBlock { Text = "フレームレートを変えても、オブジェクトのフレーム位置は変わりません (再生時間が変わります)。", TextWrapping = TextWrapping.Wrap };
+            // 以前は「フレーム位置はそのまま (再生時間が変わる)」だけだった。30 → 60 fps で倍速になってしまうので、既定は時間を保つ
+            keep = new CheckBox { Content = "フレームレートを変えても再生時間を保つ (オブジェクトの位置と長さを合わせる)", IsChecked = true };
+            var note = new TextBlock { Text = "外すと、オブジェクトのフレーム位置はそのままで、再生時間が変わります。", TextWrapping = TextWrapping.Wrap };
             note.Classes.Add("secondary");
+            Body.Children.Add(keep);
             Body.Children.Add(note);
         }
 
@@ -134,6 +140,7 @@ public sealed class ProjectSettingsDialog : DialogBase
                 Width = (int)width.Value, Height = (int)height.Value,
                 FrameRate = Rates[Math.Max(0, rate.SelectedIndex)], SampleRate = sample.SelectedIndex == 0 ? 44100 : 48000,
             };
+            KeepTime = keep?.IsChecked == true;
             Close();
         }, accent: true);
     }
@@ -405,9 +412,18 @@ public sealed class PreferencesDialog : DialogBase
         var crossfade = new NumberBox { Minimum = 0.05, Maximum = 30, Decimals = 2, Value = s.CrossfadeSeconds, Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
         crossfade.Committed += v => { s.CrossfadeSeconds = v; s.Save(); };
         page.Children.Add(Row("クロスフェードの長さ (秒)", crossfade, 180));
-        var auto = new CheckBox { Content = $"自動保存する ({s.AutoSaveMinutes} 分ごと)", IsChecked = s.AutoSave };
-        auto.IsCheckedChanged += (_, _) => { s.AutoSave = auto.IsChecked == true; s.Save(); };
-        page.Children.Add(auto);
+        var auto = new CheckBox { Content = "自動保存する", IsChecked = s.AutoSave, VerticalAlignment = VerticalAlignment.Center };
+        var minutes = new NumberBox { Minimum = 1, Maximum = 120, Decimals = 0, Value = s.AutoSaveMinutes, Width = 64, IsEnabled = s.AutoSave };
+        auto.IsCheckedChanged += (_, _) => { s.AutoSave = auto.IsChecked == true; minutes.IsEnabled = s.AutoSave; s.Save(); };
+        minutes.Committed += v => { s.AutoSaveMinutes = (int)v; s.Save(); EditorCommands.StartAutoSave(); };
+        page.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { auto, minutes, new TextBlock { Text = "分ごと", VerticalAlignment = VerticalAlignment.Center } },
+        });
+        var undo = new NumberBox { Minimum = 10, Maximum = 2000, Decimals = 0, Value = s.UndoLimit, Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
+        undo.Committed += v => { s.UndoLimit = (int)v; Svc.Session.History.Limit = s.UndoLimit; s.Save(); };
+        page.Children.Add(Row("元に戻せる回数", undo, 180));
 
         var wave = new CheckBox { Content = "音声の波形をタイムラインに表示する", IsChecked = s.ShowWaveform };
         wave.IsCheckedChanged += (_, _) => { s.ShowWaveform = wave.IsChecked == true; s.Save(); Svc.Session.NotifyChanged(); };

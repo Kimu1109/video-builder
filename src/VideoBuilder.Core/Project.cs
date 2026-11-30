@@ -245,6 +245,33 @@ public sealed class Project
         return p;
     }
 
+    /// <summary>
+    /// フレームレートを変えたとき、再生時間 (秒) が変わらないよう、すべてのシーンのフレーム位置を ratio (新 fps / 旧 fps) 倍にする。
+    /// 端は「次のフレームの開始」を丸めるので、隣り合っていたオブジェクトは重ならず、隙間もできない。
+    /// </summary>
+    public void RescaleFrames(double ratio)
+    {
+        if (ratio <= 0 || Math.Abs(ratio - 1) < 1e-9) return;
+        int R(int frame) => (int)Math.Round(frame * ratio, MidpointRounding.AwayFromZero);
+        foreach (var scene in Scenes)
+        {
+            foreach (var o in scene.Objects)
+            {
+                int start = R(o.Start), end = Math.Max(start, R(o.End + 1) - 1);
+                // 中間点は区間の境目なので、前の点より後ろ・終わり以下に保つ (数が変わると値との対応が崩れる)
+                var keys = new List<int>(o.KeyFrames.Count);
+                foreach (var k in o.KeyFrames)
+                    keys.Add(Math.Min(end, Math.Max(R(k), (keys.Count > 0 ? keys[^1] : start) + 1)));
+                o.Start = start; o.End = end;
+                if (keys.Zip(keys.Skip(1)).All(p => p.First < p.Second) && keys.All(k => k > start && k <= end)) o.KeyFrames = keys;
+                else o.KeyFrames = keys.Select((_, i) => Math.Min(end, start + i + 1)).ToList();   // 短すぎて収まらないときは詰めて並べる
+                o.SourceOffsetFrames = R(o.SourceOffsetFrames);
+            }
+            if (scene.RangeStart is { } rs) scene.RangeStart = R(rs);
+            if (scene.RangeEnd is { } re) scene.RangeEnd = Math.Max(scene.RangeStart ?? 0, R(re + 1) - 1);
+        }
+    }
+
     /// <summary>レンダリングスレッドに渡すための複製。</summary>
     public Project Clone()
     {

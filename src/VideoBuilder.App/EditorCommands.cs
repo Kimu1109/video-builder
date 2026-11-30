@@ -60,8 +60,13 @@ public static class EditorCommands
     public static async Task OpenAsync()
     {
         if (Main == null || !await ConfirmDiscardAsync()) return;
-        var files = await Main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "プロジェクトを開く", FileTypeFilter = new[] { ProjectType, FilePickerFileTypes.All } });
+        var files = await Main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "プロジェクトを開く", FileTypeFilter = new[] { ProjectType, FilePickerFileTypes.All },
+            SuggestedStartLocation = await PickerFolders.StartAsync(Main.StorageProvider, "project"),
+        });
         var path = files.FirstOrDefault()?.TryGetLocalPath();
+        PickerFolders.Remember("project", path);
         if (path != null) await OpenPathAsync(path);
     }
 
@@ -95,9 +100,11 @@ public static class EditorCommands
             Title = "名前を付けて保存", DefaultExtension = ProjectSerializer.Extension.TrimStart('.'),
             SuggestedFileName = Session.FilePath != null ? Path.GetFileName(Session.FilePath) : "project" + ProjectSerializer.Extension,
             FileTypeChoices = new[] { ProjectType },
+            SuggestedStartLocation = await PickerFolders.StartAsync(Main.StorageProvider, "project"),
         });
         var path = file?.TryGetLocalPath();
         if (path == null) return false;
+        PickerFolders.Remember("project", path);
         if (!path.EndsWith(ProjectSerializer.Extension, StringComparison.OrdinalIgnoreCase)) path += ProjectSerializer.Extension;
         return await SaveToAsync(path);
     }
@@ -125,8 +132,11 @@ public static class EditorCommands
         {
             Title = title + "を選択", AllowMultiple = true,
             FileTypeFilter = new[] { new FilePickerFileType(title) { Patterns = extensions.Select(x => "*." + x).ToArray() }, FilePickerFileTypes.All },
+            SuggestedStartLocation = await PickerFolders.StartAsync(Main.StorageProvider, "media"),
         });
-        return files.Select(f => f.TryGetLocalPath()).Where(p => p != null).Select(p => p!).ToList();
+        var paths = files.Select(f => f.TryGetLocalPath()).Where(p => p != null).Select(p => p!).ToList();
+        PickerFolders.Remember("media", paths.FirstOrDefault());
+        return paths;
     }
 
     /// <summary>ファイル選択ダイアログからメディアを読み込んで、タイムラインに置く (詳細編集)。</summary>
@@ -173,9 +183,14 @@ public static class EditorCommands
     public static async Task ImportSubtitlesAsync()
     {
         if (Main == null) return;
-        var files = await Main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "字幕を読み込む", FileTypeFilter = new[] { SubtitleType, FilePickerFileTypes.All } });
+        var files = await Main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "字幕を読み込む", FileTypeFilter = new[] { SubtitleType, FilePickerFileTypes.All },
+            SuggestedStartLocation = await PickerFolders.StartAsync(Main.StorageProvider, "subtitle"),
+        });
         var path = files.FirstOrDefault()?.TryGetLocalPath();
         if (path == null) return;
+        PickerFolders.Remember("subtitle", path);
         List<SubtitleCue> cues;
         try { cues = Subtitles.Parse(await File.ReadAllTextAsync(path)); }
         catch (Exception ex) { await ShowErrorAsync($"{L.Name(Path.GetFileName(path))} を開けませんでした。\n{ex.Message}"); return; }
@@ -231,7 +246,7 @@ public static class EditorCommands
         await d.ShowDialog(Main);
         if (d.Result == null) return;
         Svc.Preview.Stop();
-        Workspace?.ChangeProjectSettings(d.Result);
+        Workspace?.ChangeProjectSettings(d.Result, d.KeepTime);
     }
 
     public static void ShowSettings() => Main?.ShowSettingsPanel();
@@ -263,6 +278,9 @@ public static class EditorCommands
     /// <summary>アプリの終了時。</summary>
     public static void ClosePerformanceWindow()
     {
+        // 詳細の窓を開いたまま終了したときだけ、次の起動でも開く (以前はモードがオンなら毎回開き、編集画面に重なっていた)
+        bool open = _performanceWindow?.IsVisible == true;
+        if (Svc.Settings.PerformanceWindowOpen != open) { Svc.Settings.PerformanceWindowOpen = open; Svc.Settings.Save(); }
         if (_performanceWindow == null) return;
         _performanceWindow.AllowClose = true;
         _performanceWindow.Close();
@@ -455,6 +473,8 @@ public static class EditorCommands
             new("edit.copy", "コピー", "Ctrl+C", () => Workspace?.Copy()),
             new("edit.paste", "貼り付け", "Ctrl+V", Paste),
             new("edit.delete", "削除", "Delete", () => Workspace?.Delete()),
+            new("edit.duplicate", "複製", "Ctrl+D", () => Session.DuplicateSelected(), Mode: Adv),
+            new("edit.rippleDelete", "削除して詰める", "Shift+Delete", () => Session.DeleteSelectedAndClose(), Mode: Adv),
             new("edit.selectAll", "すべて選択", "Ctrl+A", () => Workspace?.SelectAll()),
             new("edit.deselect", "選択を解除", "Escape", () => Workspace?.Deselect()),
             new("edit.split", "現在位置で分割", "S", Split),
@@ -490,8 +510,10 @@ public static class EditorCommands
 
     // ---------------- 自動保存 ----------------
 
+    /// <summary>自動保存のタイマーを (設定の間隔で) 始める。間隔を変えたときも呼ぶ。</summary>
     public static void StartAutoSave()
     {
+        _autoSave?.Stop();
         _autoSave = new DispatcherTimer(TimeSpan.FromMinutes(Math.Max(1, Svc.Settings.AutoSaveMinutes)), DispatcherPriority.Background, (_, _) => _ = AutoSaveNow());
         _autoSave.Start();
     }
