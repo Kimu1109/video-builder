@@ -11,6 +11,10 @@ public static partial class AudioEffects
     /// ピッチ変更 (速さはそのまま): 遅れの量を少しずつ変える 2 つの読み出し口を、三角の窓で交互に重ねる (遅延線方式)。
     /// 窓は 60ms。声の高さを変える (ボイスチェンジャー) くらいの用途向け。
     /// </summary>
+    /// <summary>ピッチ変更の処理だけを呼ぶ (声の変化の「ヘリウム」「低い声」)。state は呼ぶ側が持つ。</summary>
+    private static void PitchShift(ref object? state, Span<float> samples, int rate, bool continuous, double semis, float mix) =>
+        Pitch.Shift(ref state, samples, rate, continuous, semis, mix);
+
     private sealed class Pitch : IAudioEffect
     {
         public string Id => "audio.pitch";
@@ -20,13 +24,19 @@ public static partial class AudioEffects
         {
             double semis = b.Track("semitones") + b.Track("cents") / 100;
             float mix = Math.Clamp(b.Track("mix") / 100f, 0, 1);
+            Shift(ref state, b.Samples, b.SampleRate, b.Continuous, semis, mix);
+        }
+
+        /// <summary>samples の音の高さを semis 半音変える (声の変化からも使う)。</summary>
+        public static void Shift(ref object? state, Span<float> s, int rate, bool continuous, double semis, float mix)
+        {
             if (Math.Abs(semis) < 1e-3 || mix <= 0) return;
-            int rate = b.SampleRate, window = Math.Max(64, (int)(0.06 * rate)), size = window * 2 + 4;
-            if (state is not State st || !b.Continuous || st.Buf.Length != size * 2) state = st = new State { Buf = new float[size * 2] };
+            int window = Math.Max(64, (int)(0.06 * rate)), size = window * 2 + 4;
+            if (state is not State st || !continuous || st.Buf.Length != size * 2) state = st = new State { Buf = new float[size * 2] };
             double ratio = Math.Pow(2, semis / 12);
             double step = (1 - ratio) / window;   // 1 サンプルで変わる遅れ (窓の長さを 1 として)
-            var s = b.Samples;
-            for (int i = 0; i < b.FrameCount; i++)
+            int frames = s.Length / 2;
+            for (int i = 0; i < frames; i++)
             {
                 float l = s[i * 2], r = s[i * 2 + 1];
                 st.Buf[st.Pos * 2] = l; st.Buf[st.Pos * 2 + 1] = r;

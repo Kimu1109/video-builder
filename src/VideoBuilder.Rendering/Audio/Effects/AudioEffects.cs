@@ -23,6 +23,10 @@ public static partial class AudioEffects
         Register(new Denoise());
         Register(new Pitch()); Register(new Filter());
         Register(new Loudness());
+        // 22.73
+        Register(new AddNoise()); Register(new BitCrush()); Register(new Voice()); Register(new MonoToBoth()); Register(new Stereo());
+        Register(new Distortion()); Register(new DeEsser());
+        Register(new Chorus()); Register(new Flanger()); Register(new Tremolo()); Register(new Vibrato()); Register(new AutoPan());
     }
 
     /// <summary>自動音量調整 (ダッキング)。ほかの音声を見て音量を決めるので、AudioMixer が直接処理する。</summary>

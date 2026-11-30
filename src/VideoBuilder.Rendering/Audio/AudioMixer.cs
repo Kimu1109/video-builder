@@ -147,7 +147,7 @@ public sealed class AudioMixer : IDisposable
             var ducked = new List<TimelineObject>();
             foreach (var obj in scene.Objects)
             {
-                if (!obj.Enabled || obj.Effects.Count == 0 || obj.Main.DefinitionId != EffectRegistry.Audio) continue;
+                if (!obj.Enabled || obj.Effects.Count == 0 || !IsSound(obj)) continue;
                 if (DuckEffect(obj) != null) { ducked.Add(obj); continue; }
                 MixOne(obj, null, dst);
             }
@@ -160,7 +160,7 @@ public sealed class AudioMixer : IDisposable
 
             void MixOne(TimelineObject obj, float[]? key, Span<float> dst)
             {
-                if (!obj.Enabled || obj.Effects.Count == 0 || obj.Main.DefinitionId != EffectRegistry.Audio) return;
+                if (!obj.Enabled || obj.Effects.Count == 0 || !IsSound(obj)) return;
                 if (!scene.GetLayer(obj.Layer).Visible) return;
                 long objStart = project.FrameToSample(obj.Start), objEnd = project.FrameToSample(obj.End + 1);
                 long from = Math.Max(startSample, objStart), to = Math.Min(endSample, objEnd);
@@ -168,20 +168,14 @@ public sealed class AudioMixer : IDisposable
 
                 var bounds = obj.Bounds;
                 int f = Math.Clamp(frame, obj.Start, obj.End);
+                if (obj.Main.DefinitionId == EffectRegistry.Sound) { MixGenerated(obj, key, dst, from, to, objStart, objEnd, f); return; }
                 double speed = Math.Max(0.01, obj.Main.Eval("speed", bounds, f) / 100.0);
                 double offset = (obj.Main.Eval("position", bounds, obj.Start) + project.FrameToSeconds(obj.SourceOffsetFrames)) * rate;
                 bool loop = obj.Main.GetBool("loop");
                 string file = obj.Main.GetString("file");
                 long total = loop ? (long)(DurationOf(file, rate) * rate) : 0;
 
-                float volume = 1, pan = 0;
-                var play = obj.FindEffect(EffectRegistry.StandardPlay);
-                if (play != null)
-                {
-                    volume = (float)play.Eval("volume", bounds, f) / 100f;
-                    pan = (float)play.Eval("pan", bounds, f) / 100f;
-                }
-                float gl = volume * Math.Min(1, 1 - pan), gr = volume * Math.Min(1, 1 + pan);
+                var (gl, gr) = PlayGains(obj, bounds, f);
 
                 int count = (int)(to - from);
                 double srcPos = offset + (from - objStart) * speed;
@@ -232,9 +226,50 @@ public sealed class AudioMixer : IDisposable
                     }
                 }
             }
+            // 音を作るオブジェクト: ファイルを読む代わりに作った音を、エフェクトをかけてから混ぜる
+            void MixGenerated(TimelineObject obj, float[]? key, Span<float> dst, long from, long to, long objStart, long objEnd, int f)
+            {
+                var bounds = obj.Bounds;
+                var (gl, gr) = PlayGains(obj, bounds, f);
+                int count = (int)(to - from);
+                if (_fxBuf.Length < count * 2) _fxBuf = new float[count * 2];
+                var buf = _fxBuf.AsSpan(0, count * 2);
+                var stateKey = (obj.Id, -2, EffectRegistry.Sound);
+                if (!_fxStates.TryGetValue(stateKey, out var fs)) _fxStates[stateKey] = fs = new FxState();
+                if (fs.State is not SoundGenerator gen) fs.State = gen = new SoundGenerator();
+                var main = obj.Main;
+                gen.Generate(buf, Math.Clamp(main.GetInt("type"), 0, SoundGenerator.Beep), from - objStart, rate, main.Eval("frequency", bounds, f),
+                    (float)Math.Pow(10, main.Eval("level", bounds, f) / 20), 1, main.GetInt("hum") == 1);
+                fs.LastMix = _mix;
+                int blockFrame = Math.Clamp((int)(from * fps.Num / ((long)rate * fps.Den)), obj.Start, obj.End);
+                ApplyAudioEffects(project, obj, buf, from - objStart, objEnd - objStart, blockFrame);
+                if (key != null) ApplyDucking(project, obj, buf, key.AsSpan((int)(from - startSample) * 2, count * 2), from - objStart, blockFrame);
+                var o = dst.Slice((int)(from - startSample) * 2, count * 2);
+                for (int i = 0; i < count; i++)
+                {
+                    o[i * 2] += buf[i * 2] * gl;
+                    o[i * 2 + 1] += buf[i * 2 + 1] * gr;
+                }
+            }
             PruneFxStates();
             for (int i = 0; i < dst.Length; i++) dst[i] = Math.Clamp(dst[i], -1f, 1f);
         }
+    }
+
+    /// <summary>音を鳴らすオブジェクトか (音声ファイル・音を作る)。</summary>
+    private static bool IsSound(TimelineObject obj) => obj.Main.DefinitionId is EffectRegistry.Audio or EffectRegistry.Sound;
+
+    /// <summary>標準再生の音量・左右から、左右それぞれの倍率。</summary>
+    private static (float L, float R) PlayGains(TimelineObject obj, int[] bounds, int f)
+    {
+        float volume = 1, pan = 0;
+        var play = obj.FindEffect(EffectRegistry.StandardPlay);
+        if (play != null)
+        {
+            volume = (float)play.Eval("volume", bounds, f) / 100f;
+            pan = (float)play.Eval("pan", bounds, f) / 100f;
+        }
+        return (volume * Math.Min(1, 1 - pan), volume * Math.Min(1, 1 + pan));
     }
 
     /// <summary>src (frac0 から speed 刻み) を count フレームに伸び縮みさせて dst に書く (上書き)。</summary>
