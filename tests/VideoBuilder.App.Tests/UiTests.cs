@@ -1068,6 +1068,73 @@ public class UiTests
     }
 
     [AvaloniaFact]
+    public void Font_is_chosen_from_a_searchable_list_with_previews_and_recent_fonts()
+    {
+        var w = Open();
+        var s = Svc.Session;
+        Svc.Settings.RecentFonts.Clear();
+        Svc.Settings.FontJapaneseOnly = false;
+        try
+        {
+            var o = s.AddObject(EffectRegistry.Text, 0, 0, 60)!;
+            s.Select(o.Id);
+            Pump();
+            var settings = w.GetVisualDescendants().OfType<ObjectSettingsView>().Single();
+            var box = settings.GetVisualDescendants().OfType<FontBox>().Single(b => b.IsEffectivelyVisible);
+            Assert.Equal("", box.Value);
+
+            // 何も入力していなければ: 既定 → すべてのフォント (同梱の Noto Sans JP が先頭)。既定を選んでおく
+            var picker = box.OpenPicker();
+            Pump();
+            Shot(w, "font-picker");
+            Assert.Equal("", picker.Rows[0].Family);
+            Assert.Equal("すべてのフォント", picker.Rows[1].Label);
+            Assert.Equal("Noto Sans JP", picker.Rows[2].Family);
+            Assert.Equal("", picker.Selected);
+            Assert.Equal(Generators.FontFamilies.Count + 1, picker.Shown.Count);
+
+            // 名前の一部で探す (大文字 / 小文字は区別しない)。先頭が当たるものが先
+            picker.Query = "sans";
+            Pump();
+            Shot(w, "font-picker-search");
+            Assert.All(picker.Shown, f => Assert.Contains("sans", f, StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(picker.Shown[0], picker.Selected);
+            picker.Query = "noto sans jp";
+            Pump();
+            Assert.Equal("Noto Sans JP", picker.Selected);
+            picker.GetVisualDescendants().OfType<TextBox>().Single().RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            Pump();
+            Assert.Equal("Noto Sans JP", s.Scene.Find(o.Id)!.Main.GetString("font"));
+            Assert.Equal("Noto Sans JP", box.Value);
+
+            // 選んだフォントは「最近使った」に出る
+            picker = box.OpenPicker();
+            Pump();
+            Assert.Equal("最近使った", picker.Rows[1].Label);
+            Assert.Equal("Noto Sans JP", picker.Rows[2].Family);
+            Assert.Equal("Noto Sans JP", picker.Selected);
+
+            // 日本語のフォントだけ: 日本語を持たないフォントは出さない
+            Assert.True(Generators.SupportsJapanese("Noto Sans JP"));
+            picker.JapaneseOnly = true;
+            Pump();
+            Assert.All(picker.Shown.Where(f => f.Length > 0), f => Assert.True(Generators.SupportsJapanese(f), f));
+            Assert.Contains("Noto Sans JP", picker.Shown);
+            var latin = Generators.FontFamilies.FirstOrDefault(f => !Generators.SupportsJapanese(f));
+            if (latin != null) Assert.DoesNotContain(latin, picker.Shown);
+            Assert.True(Svc.Settings.FontJapaneseOnly);     // 次に開いたときも同じ
+            picker.Choose("");
+            Pump();
+            Assert.Equal("", s.Scene.Find(o.Id)!.Main.GetString("font"));
+        }
+        finally
+        {
+            Svc.Settings.RecentFonts.Clear();
+            Svc.Settings.FontJapaneseOnly = false;
+        }
+    }
+
+    [AvaloniaFact]
     public void Transition_type_is_chosen_from_category_menu_or_search()
     {
         var w = Open();
@@ -1077,7 +1144,7 @@ public class UiTests
         s.Select(o.Id);
         Pump();
         var settings = w.GetVisualDescendants().OfType<ObjectSettingsView>().Single();
-        var boxes = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().ToList();
+        var boxes = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible).ToList();
         Assert.Equal(2, boxes.Count);       // 種類・アウトの種類
         var type = boxes[0];
         Assert.Equal(0, type.SelectedIndex);     // フェード
@@ -1105,7 +1172,7 @@ public class UiTests
         Assert.Equal(0, s.Scene.Find(o.Id)!.FindEffect("filter.transition")!.GetInt("type"));
 
         // 検索: 別名で探して Enter で決める
-        type = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().First();
+        type = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible).First();
         var picker = type.OpenPicker();
         Pump();
         Assert.Equal(0, picker.Selected);     // 何も入力していなければ、今の選択肢を選んでおく
@@ -1118,7 +1185,7 @@ public class UiTests
         Assert.Equal(Array.IndexOf(EffectRegistry.TransitionTypes, "黒で切り替え (暗転)"), s.Scene.Find(o.Id)!.FindEffect("filter.transition")!.GetInt("type"));
 
         // アウトの種類は「インと同じ」が分類の外 (メニューの先頭) に出る
-        var outMenu = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Last().OpenMenu();
+        var outMenu = settings.GetVisualDescendants().OfType<GroupedChoiceBox>().Where(b => b.IsEffectivelyVisible).Last().OpenMenu();
         Pump();
         Assert.Equal("インと同じ", outMenu.Items.OfType<MenuItem>().ElementAt(1).Header);
         outMenu.Close();
@@ -2005,6 +2072,25 @@ public class UiTests
         Assert.Contains(w.Simple.Panel.GetVisualDescendants().OfType<Button>(), b => (b.Content as string) == "素材の付け替え...");
         ed.Select(ed.Board!.Clips[0].Id); Pump();
         Assert.DoesNotContain(L.T("ファイルが見つかりません。移動したときは、付け替えてください。"), Texts());
+    }
+
+    [AvaloniaFact]
+    public void Title_font_is_chosen_from_the_font_picker_in_the_clip_panel()
+    {
+        var w = OpenSimple();
+        var ed = Svc.Storyboard;
+        ed.AddClips(new[] { ColorTitle("#FF0000") });
+        ed.Select(ed.Board!.Clips[0].Id);
+        Pump();
+        var box = w.Simple.Panel.GetVisualDescendants().OfType<FontBox>().Single();
+        var picker = box.OpenPicker();
+        Pump();
+        picker.Choose("Noto Sans JP");
+        Pump();
+        Assert.Equal("Noto Sans JP", ed.Board!.Clips[0].Font);
+        Svc.Session.Undo();
+        Assert.Equal("", ed.Board!.Clips[0].Font);
+        Svc.Settings.RecentFonts.Clear();
     }
 
     [AvaloniaFact]

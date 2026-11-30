@@ -75,6 +75,10 @@ public sealed class AppSettings
     public List<string> RecentFiles { get; set; } = new();
     /// <summary>最近追加したエフェクトの ID (新しい順)。エフェクトを追加する画面の「最近使った」に出す。</summary>
     public List<string> RecentEffects { get; set; } = new();
+    /// <summary>最近選んだフォント (新しい順。フォントを選ぶ画面の先頭に出す)。</summary>
+    public List<string> RecentFonts { get; set; } = new();
+    /// <summary>フォントを選ぶ画面で「日本語のフォントだけ」を出すか。</summary>
+    public bool FontJapaneseOnly { get; set; }
     /// <summary>変更したショートカット (操作 ID → キー)。ここにない操作は既定のキー。</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new();
     public bool ShowWaveform { get; set; } = true;
@@ -123,6 +127,15 @@ public sealed class AppSettings
     }
 
     /// <summary>追加したエフェクトを「最近使った」の先頭にする。</summary>
+    public void AddRecentFont(string family)
+    {
+        if (family.Length == 0) return;
+        RecentFonts.RemoveAll(f => string.Equals(f, family, StringComparison.OrdinalIgnoreCase));
+        RecentFonts.Insert(0, family);
+        if (RecentFonts.Count > 10) RecentFonts.RemoveRange(10, RecentFonts.Count - 10);
+        Save();
+    }
+
     public void AddRecentEffect(string id)
     {
         RecentEffects.Remove(id);

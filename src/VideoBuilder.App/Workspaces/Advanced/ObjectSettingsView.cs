@@ -898,25 +898,13 @@ public sealed class ObjectSettingsView : UserControl
         return zone;
     }
 
-    private static IReadOnlyList<string>? _fonts;
-
     private Control BuildFont(Slot slot, ParamDefinition p)
     {
-        _fonts ??= new[] { $"(既定: {Generators.DefaultFontFamily})" }.Concat(Generators.FontFamilies).ToList();
-        var combo = new ComboBox { ItemsSource = _fonts, MaxDropDownHeight = 360 };
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (_refreshing || combo.SelectedIndex < 0) return;
-            SetValue(slot, p.Key, combo.SelectedIndex == 0 ? "" : _fonts[combo.SelectedIndex]);
-        };
-        _refreshers.Add(() =>
-        {
-            var e = slot.Effect(); if (e == null) return;
-            var f = e.GetString(p.Key);
-            int i = f.Length == 0 ? 0 : _fonts.ToList().IndexOf(f);
-            combo.SelectedIndex = Math.Max(0, i);
-        });
-        return combo;
+        // 検索・見本・最近使った付きの画面で選ぶ (設計書 22.70)
+        var box = new FontBox($"(既定: {Generators.DefaultFontFamily})");
+        box.Changed += f => { if (!_refreshing) SetValue(slot, p.Key, f); };
+        _refreshers.Add(() => { var e = slot.Effect(); if (e != null) box.Value = e.GetString(p.Key); });
+        return box;
     }
 
     private Control BuildScene(Slot slot, ParamDefinition p)

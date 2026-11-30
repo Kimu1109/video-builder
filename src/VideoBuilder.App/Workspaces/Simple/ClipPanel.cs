@@ -35,8 +35,6 @@ public sealed class ClipPanel : UserControl
     /// <summary>文字の大きさ (%)。</summary>
     public static readonly double[] TextScales = { 75, 100, 130, 160 };
     public static readonly string[] TextScaleNames = { "小さく", "標準", "大きく", "とても大きく" };
-    private static IReadOnlyList<string>? _fonts;
-    private static IReadOnlyList<string> Fonts => _fonts ??= new[] { "(既定のフォント)" }.Concat(Generators.FontFamilies).ToList();
     /// <summary>速度の表示 (1 倍は「標準」)。</summary>
     public static string SpeedLabel(double speed) => speed == 1 ? L.T("標準 (1 倍)") : $"{speed:0.##}x";
 
@@ -229,13 +227,12 @@ public sealed class ClipPanel : UserControl
         return box;
     }
 
-    private static ComboBox FontCombo(string font, Action<string> changed)
+    /// <summary>フォント ("" は既定)。検索・見本・最近使った付きの画面で選ぶ (設計書 22.70)。</summary>
+    private static FontBox FontCombo(string font, Action<string> changed)
     {
-        int index = font.Length == 0 ? 0 : Fonts.ToList().IndexOf(font);
-        if (index < 0) index = 0;
-        var c = Combo(Fonts.ToArray(), index, i => changed(i == 0 ? "" : Fonts[i]));
-        c.MaxDropDownHeight = 360;
-        return c;
+        var box = new FontBox("(既定のフォント)") { Value = font };
+        box.Changed += changed;
+        return box;
     }
 
     private static ComboBox ScaleCombo(double scale, Action<double> changed)
