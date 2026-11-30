@@ -651,6 +651,21 @@ public sealed class ObjectSettingsView : UserControl
         Grid.SetColumn(right, 5); grid.Children.Add(right);
         Grid.SetColumn(rightSteps, 6); grid.Children.Add(rightSteps);
 
+        // 移動するパラメータは、現在のフレームで取っている値を名前の下に出す
+        // (値の部分は毎フレーム変わるので、訳さない TextBlock に分けて入れる)
+        var nowLabel = new TextBlock { Text = "現在の値", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        nowLabel.Classes.Add("secondary");
+        var nowValue = L.Verbatim("");
+        nowValue.FontSize = 11;
+        nowValue.VerticalAlignment = VerticalAlignment.Center;
+        var now = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 2), IsVisible = false, Children = { nowLabel, nowValue },
+        };
+        ToolTip.SetTip(now, L.T("再生位置のフレームで、このパラメータが取っている値"));
+        var rowPanel = new StackPanel { Children = { grid, now } };
+
         _refreshers.Add(() =>
         {
             var o = slot.Owner(); var t = Track(); if (o == null || t == null) return;
@@ -661,6 +676,12 @@ public sealed class ObjectSettingsView : UserControl
             left.Value = l; leftSlider.Value = l;
             right.Value = moving ? r : l; rightSlider.Value = moving ? r : l;
             right.IsEnabled = rightSlider.IsEnabled = rightSteps.IsEnabled = moving;
+            now.IsVisible = moving;
+            if (moving)
+            {
+                double current = t.Evaluate(o.Bounds, Math.Clamp(slot.Frame(), o.Start, o.End));
+                nowValue.Text = CurrentValueText(current, p.Decimals);
+            }
             // 移動方法を設定したパラメータは、名前のボタンを強調する
             name.Classes.Set("accent", moving);
             string modeName = t.Custom != null ? Interpolators.Find(t.Custom)?.DisplayName ?? $"{t.Custom} (プラグインがありません)" : ModeName(t.Mode);
@@ -668,7 +689,15 @@ public sealed class ObjectSettingsView : UserControl
             if (t.SectionEases?.Any(e => e != null) == true) modeName += " / " + L.T("区間ごとの動き方あり");
             ToolTip.SetTip(name, L.Verbatim(moving ? (shortName == p.Name ? "" : L.T(p.Name) + "\n") + L.T($"移動方法: {modeName}") : Hint("クリックで移動方法を選択")));
         });
-        return grid;
+        return rowPanel;
+    }
+
+    /// <summary>現在の値の表示。パラメータの小数の桁で丸め、-0 は 0 と書く。</summary>
+    internal static string CurrentValueText(double value, int decimals)
+    {
+        double v = Math.Round(value, Math.Clamp(decimals, 0, 15));
+        if (v == 0) v = 0;
+        return v.ToString("F" + Math.Clamp(decimals, 0, 15), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static readonly (MovementMode Mode, string Name)[] Modes =
@@ -738,9 +767,25 @@ public sealed class ObjectSettingsView : UserControl
         if (t.SectionEases?.Any(e => e != null) == true)
             menu.Items.Add(Menus.Item("区間ごとの動き方をすべて消す", null, () => Change("区間ごとの動き方を消す", v => v.SectionEases = null)));
         menu.Items.Add(Menus.Sep());
-        menu.Items.Add(Menus.Sub($"間隔 ({t.Interval} フレーム)", null, new[] { 1, 2, 5, 10, 15, 30, 60, 120 }.Select(n =>
-            (object)Menus.Item($"{n} フレーム", null, () => Change("間隔の変更", v => v.Interval = n), isChecked: t.Interval == n))));
+        // 反復移動の周期 (片道のフレーム数)。よく使う値はすぐ選べ、それ以外は「指定...」で自由に決める
+        int[] presets = { 1, 2, 5, 10, 15, 30, 60, 120 };
+        var intervals = presets.Select(n =>
+            (object)Menus.Item($"{n} フレーム", null, () => Change("間隔の変更", v => v.Interval = n), isChecked: t.Interval == n)).ToList();
+        intervals.Add(Menus.Sep());
+        intervals.Add(Menus.Item("指定...", null, () => _ = EditIntervalAsync(anchor, slot, p), isChecked: !presets.Contains(t.Interval)));
+        menu.Items.Add(Menus.Sub($"間隔 ({t.Interval} フレーム)", null, intervals));
         menu.Open(anchor);
+    }
+
+    /// <summary>反復移動・ランダム移動の間隔を、フレーム数か秒で自由に決める。</summary>
+    private async Task EditIntervalAsync(Control anchor, Slot slot, ParamDefinition p)
+    {
+        var t = slot.Effect()?.Tracks.GetValueOrDefault(p.Key);
+        if (t == null || TopLevel.GetTopLevel(anchor) is not Window owner) return;
+        var n = await IntervalDialog.Show(owner, t.Interval, _session.Project.Settings.Fps.Value);
+        var track = slot.Effect()?.Tracks.GetValueOrDefault(p.Key);
+        if (n is not { } frames || track == null) return;
+        _session.Edit("間隔の変更", () => track.Interval = frames);
     }
 
     /// <summary>動き方の編集ダイアログ。section が 0 以上なら、その区間だけの動き方を決める。</summary>
