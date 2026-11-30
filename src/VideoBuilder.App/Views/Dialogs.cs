@@ -608,20 +608,68 @@ public sealed class MissingFilesDialog : DialogBase
     }
 }
 
+/// <summary>
+/// ショートカットの設定。操作を分類 (ファイル・編集・再生・移動など) ごとに並べ、検索欄で名前・キーから絞り込める。
+/// キーを変えると、メニューに出るキーもすぐ変わる。設計書 22.71
+/// </summary>
 public sealed class ShortcutDialog : DialogBase
 {
-    private readonly StackPanel _list = new() { Spacing = 1 };
+    // 右の余白: スクロールバーがボタンに重ならないように
+    private readonly StackPanel _list = new() { Spacing = 1, Margin = new Thickness(0, 0, 16, 0) };
+    private readonly TextBox _search = new() { PlaceholderText = "操作の名前・キーで検索" };
+    private readonly TextBlock _none = new() { Text = "見つかりません。別の言葉で探してみてください。", IsVisible = false, Margin = new Thickness(4, 8) };
     private readonly TextBlock _status = new() { Text = "変更したい操作のボタンを押してから、新しいキーを押してください。", TextWrapping = TextWrapping.Wrap };
     private string? _capturing;
 
-    public ShortcutDialog() : base("ショートカットの設定", 520)
+    /// <summary>分類の名前と、その分類に入れる操作 ID の頭 (「file.」など)。ここにない操作は「その他」。</summary>
+    public static readonly (string Name, string[] Prefixes)[] Groups =
     {
-        Body.Children.Add(new ScrollViewer { Content = _list, Height = 420 });
+        ("ファイル", new[] { "file." }),
+        ("編集", new[] { "edit.", "effect.", "alias.", "template." }),
+        ("再生・移動", new[] { "play.", "move." }),
+        ("出力範囲", new[] { "range." }),
+        ("表示", new[] { "view." }),
+        ("簡単編集", new[] { "simple." }),
+        ("プラグイン", new[] { "plugin." }),
+    };
+
+    public static string GroupOf(CommandInfo c) =>
+        Groups.FirstOrDefault(g => g.Prefixes.Any(p => c.Id.StartsWith(p, StringComparison.Ordinal))).Name ?? "その他";
+
+    public ShortcutDialog() : base("ショートカットの設定", 560)
+    {
+        _search.InnerLeftContent = new Icon("Search") { Margin = new Thickness(6, 0, 0, 0), Opacity = 0.7 };
+        _search.TextChanged += (_, _) => Refresh();
+        Body.Children.Add(_search);
+        _none.Classes.Add("secondary");
+        var panel = new StackPanel();
+        panel.Children.Add(_none);
+        panel.Children.Add(_list);
+        Body.Children.Add(new ScrollViewer { Content = panel, Height = 420 });
         _status.Classes.Add("secondary");
         Body.Children.Add(_status);
-        AddButton("すべて既定に戻す", () => { Shortcuts.Reset(); _capturing = null; Refresh(); });
+        AddButton("すべて既定に戻す", () => { Shortcuts.Reset(); _capturing = null; Changed(); });
         AddButton("閉じる", Close, accent: true);
         AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Refresh();
+        Opened += (_, _) => _search.Focus();
+    }
+
+    /// <summary>検索欄の文字 (テスト用にも使う)。</summary>
+    public string Query { get => _search.Text ?? ""; set => _search.Text = value; }
+
+    /// <summary>今の一覧に出ている操作の ID (上から順)。</summary>
+    public IReadOnlyList<string> ShownIds { get; private set; } = Array.Empty<string>();
+
+    /// <summary>今の一覧の分類の見出し (上から順)。</summary>
+    public IReadOnlyList<string> ShownGroups { get; private set; } = Array.Empty<string>();
+
+    /// <summary>id のキーを変える画面にする (次に押したキーを割り当てる)。テスト用にも使う。</summary>
+    public void StartCapture(string id)
+    {
+        _capturing = id;
+        var c = Shortcuts.All.First(x => x.Id == id);
+        _status.Text = L.Format("「{0}」の新しいキーを押してください (Esc でやめる)", c.Name);
         Refresh();
     }
 
@@ -636,28 +684,71 @@ public sealed class ShortcutDialog : DialogBase
         _capturing = null;
         if (k == Avalonia.Input.Key.Escape) { _status.Text = "変更をやめました"; Refresh(); return; }
         var stolen = Shortcuts.Assign(id, new Avalonia.Input.KeyGesture(k, e.KeyModifiers));
-        _status.Text = stolen != null ? $"「{stolen}」に割り当てられていたキーを移しました" : "キーを変更しました (メニューの表示は次回起動時に更新されます)";
+        _status.Text = stolen != null ? L.Format("「{0}」に割り当てられていたキーを移しました", stolen) : "キーを変更しました";
+        Changed();
+    }
+
+    /// <summary>キーを変えたとき: 一覧と、メニューに出るキーを作り直す。</summary>
+    private void Changed()
+    {
         Refresh();
+        EditorCommands.Main?.RefreshMenus();
+    }
+
+    /// <summary>q (正規化済み) が、操作の名前 (訳した名前も)・ID・キーのどれかに当たるか。</summary>
+    private static bool Matches(CommandInfo c, string q)
+    {
+        if (q.Length == 0) return true;
+        var texts = new[] { c.Name, L.T(c.Name), c.Id, Shortcuts.Display(c.Id), GroupOf(c), L.T(GroupOf(c)) };
+        return texts.Any(t => EffectSearch.Normalize(t).Contains(q, StringComparison.Ordinal));
     }
 
     private void Refresh()
     {
         _list.Children.Clear();
-        foreach (var c in Shortcuts.All)
+        var q = EffectSearch.Normalize(Query.Trim());
+        var ids = new List<string>();
+        var groups = new List<string>();
+        var order = Groups.Select(g => g.Name).Append("その他").ToList();
+        foreach (var group in Shortcuts.All.Where(c => Matches(c, q)).GroupBy(GroupOf).OrderBy(g => order.IndexOf(g.Key)))
         {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,150,Auto,Auto"), MinHeight = 26 };
-            grid.Children.Add(new TextBlock { Text = c.Name, VerticalAlignment = VerticalAlignment.Center });
-            string shown = Shortcuts.Display(c.Id);
-            var key = new Button { Content = _capturing == c.Id ? "キーを押してください..." : shown.Length == 0 ? "(なし)" : shown, HorizontalAlignment = HorizontalAlignment.Stretch, Focusable = false };
-            if (_capturing == c.Id) key.Classes.Add("accent");
-            key.Click += (_, _) => { _capturing = c.Id; _status.Text = $"「{c.Name}」の新しいキーを押してください (Esc でやめる)"; Refresh(); };
-            Grid.SetColumn(key, 1); grid.Children.Add(key);
-            var clear = new IconButton("Close", "割り当てをなくす", () => { Shortcuts.Assign(c.Id, null); Refresh(); });
-            Grid.SetColumn(clear, 2); grid.Children.Add(clear);
-            var reset = new IconButton("Reset", "既定に戻す", () => { Shortcuts.Reset(c.Id); Refresh(); });
-            Grid.SetColumn(reset, 3); grid.Children.Add(reset);
-            _list.Children.Add(grid);
+            var head = new TextBlock { Text = group.Key, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, groups.Count == 0 ? 0 : 10, 0, 2) };
+            head.Classes.Add("secondary");
+            _list.Children.Add(head);
+            groups.Add(group.Key);
+            foreach (var c in group)
+            {
+                _list.Children.Add(Row(c));
+                ids.Add(c.Id);
+            }
         }
+        ShownIds = ids;
+        ShownGroups = groups;
+        _none.IsVisible = ids.Count == 0;
+    }
+
+    private Control Row(CommandInfo c)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,150,Auto,Auto"), MinHeight = 26 };
+        var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        name.Children.Add(new TextBlock { Text = c.Name, VerticalAlignment = VerticalAlignment.Center });
+        // 片方の編集画面でだけ効く操作は、そのことを添える (簡単編集の分類は見出しで分かるので出さない)
+        if (c.Mode == EditorMode.Advanced)
+        {
+            var mode = new TextBlock { Text = "詳細編集", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+            mode.Classes.Add("secondary");
+            name.Children.Add(mode);
+        }
+        grid.Children.Add(name);
+        string shown = Shortcuts.Display(c.Id);
+        var key = new Button { Content = _capturing == c.Id ? "キーを押してください..." : shown.Length == 0 ? "(なし)" : shown, HorizontalAlignment = HorizontalAlignment.Stretch, Focusable = false };
+        if (_capturing == c.Id) key.Classes.Add("accent");
+        key.Click += (_, _) => StartCapture(c.Id);
+        Grid.SetColumn(key, 1); grid.Children.Add(key);
+        var clear = new IconButton("Close", "割り当てをなくす", () => { Shortcuts.Assign(c.Id, null); Changed(); });
+        Grid.SetColumn(clear, 2); grid.Children.Add(clear);
+        var reset = new IconButton("Reset", "既定に戻す", () => { Shortcuts.Reset(c.Id); Changed(); });
+        Grid.SetColumn(reset, 3); grid.Children.Add(reset);
+        return grid;
     }
 }
-

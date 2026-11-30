@@ -132,6 +132,15 @@ public sealed class MainWindow : Window, IShell
         _workspaceHost.Content = Workspace.View;
     }
 
+    /// <summary>メニューとツールバーを作り直す (ショートカットのキーを変えたとき、メニューに出るキーを変えるため)。</summary>
+    public void RefreshMenus()
+    {
+        _enablers.Clear();
+        _menuHost.Content = BuildMenu();
+        _toolbarHost.Content = BuildToolbar();
+        UpdateState();
+    }
+
     /// <summary>詳細編集のウィンドウ構成 (分ける / まとめる) を設定に合わせる。</summary>
     public void ApplyWindowMode() => Advanced.ApplyWindowMode();
 

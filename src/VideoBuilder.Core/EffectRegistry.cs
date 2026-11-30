@@ -161,7 +161,8 @@ public static class EffectRegistry
                 // 縦書きでは、揃えは上揃え・中央・下揃えになる
                 C("vertical", "縦書き"), C("underline", "下線"), C("strike", "取り消し線"),
                 // テキストアニメーション (1 文字ずつ)。時間はオブジェクトの先頭から数える
-                new ParamDefinition { Key = "anim", Name = "文字の出し方", Kind = ParamKind.Choice, Choices = TextAnimations },
+                new ParamDefinition { Key = "anim", Name = "文字の出し方", Kind = ParamKind.Choice, Choices = TextAnimations,
+                    ChoiceGroups = ChoiceCatalog.TextAnimationGroups, ChoiceKeywords = ChoiceCatalog.TextAnimationKeywords },
                 T("interval", "文字の間隔 (秒)", 0, 10, 0.05, 3, 0, 0.5), T("duration", "1 文字の長さ (秒)", 0, 10, 0.3, 2, 0, 2),
                 C("reverse", "逆順 (最後の文字から)"),
                 new ParamDefinition { Key = "unit", Name = "単位", Kind = ParamKind.Choice, Choices = TextAnimUnits },
@@ -183,7 +184,8 @@ public static class EffectRegistry
                 T("size", "サイズ", 0, 4000, 200, 0, 0, 1000),
                 T("aspect", "縦横比", -100, 100, 0, 1),
                 T("line", "ライン幅", 0, 4000, 4000, 0, 0, 500),
-                new ParamDefinition { Key = "type", Name = "図形の種類", Kind = ParamKind.Choice, Choices = ShapeTypes, Default = 2 },
+                new ParamDefinition { Key = "type", Name = "図形の種類", Kind = ParamKind.Choice, Choices = ShapeTypes, Default = 2,
+                    ChoiceGroups = ChoiceCatalog.ShapeGroups, ChoiceKeywords = ChoiceCatalog.ShapeKeywords },
                 Col("color", "色", "#FFFFFF"),
             }.Concat(ShapeStyleParams()).ToArray(),
         });
@@ -494,7 +496,8 @@ public static class EffectRegistry
         static ParamDefinition AT(string key, string name, double min, double max, double def, int dec, double? softMin, double? softMax, params int[] types) =>
             new() { Key = key, Name = name, Min = min, Max = max, Default = def, Decimals = dec, SoftMin = softMin, SoftMax = softMax, ShowWhenKey = "type", ShowWhenValues = types };
         F("filter.anim", "アニメーション効果", "Icon.Animation",
-            new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = AnimationTypes },
+            new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = AnimationTypes,
+                ChoiceGroups = ChoiceCatalog.AnimationGroups, ChoiceKeywords = ChoiceCatalog.AnimationKeywords },
             AT("strength", "強さ", -99999, 99999, 20, 1, 0, 200, 0, 3, 4, 5, 6, 7, 8, 14, 17, 18, 21, 22, 23, 24, 25, 26, 27),
             AT("speed", "速さ (回/秒)", -100, 100, 1, 2, -10, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28),
             AT("dx", "移動量X", -99999, 99999, 200, 1, -2000, 2000, 9, 15, 16, 25, 27), AT("dy", "移動量Y", -99999, 99999, 0, 1, -2000, 2000, 9, 15, 16, 25, 27),
