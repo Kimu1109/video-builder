@@ -1609,5 +1609,9 @@ internal static class TranslationsEn
         ("1 文字ずつ登場", "Character by character"),
         ("方向から登場", "From a direction"),
         ("特殊な出し方", "Special"),
+        ("{0} はすでにあります。上書きしますか?", "{0} already exists. Overwrite it?"),
+        ("今の設定のまま", "Keep current settings"),
+        ("動画に合わせる", "Match the video"),
+        ("{0} は {1} x {2}・{3} fps です。\nプロジェクトの画像サイズとフレームレート ({4} x {5}・{6} fps) を動画に合わせますか?", "{0} is {1} x {2} at {3} fps.\nChange the project's size and frame rate ({4} x {5} at {6} fps) to match the video?"),
     };
 }

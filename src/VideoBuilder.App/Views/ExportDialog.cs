@@ -146,8 +146,11 @@ public sealed class ExportDialog : DialogBase
             FileTypeChoices = new[] { new FilePickerFileType(f.Name) { Patterns = new[] { "*." + f.Extension } } },
         });
         var path = file?.TryGetLocalPath();
-        if (path != null) _path.Text = path;
+        if (path != null) { _path.Text = path; _overwriteConfirmedPath = path; }   // 上書きの確認はファイルを選ぶ画面で済んでいる
     }
+
+    // 上書きしてよいと確かめた出力先 (ファイルを選ぶ画面で選んだもの)
+    private string? _overwriteConfirmedPath;
 
     private async void Start()
     {
@@ -157,6 +160,13 @@ public sealed class ExportDialog : DialogBase
         var dir = Path.GetDirectoryName(Path.GetFullPath(path));
         if (dir == null || !Directory.Exists(dir)) { _status.Text = "出力先のフォルダがありません"; return; }
         var f = Current;
+        // 出力先を直接入力したときは、ファイルを選ぶ画面の上書きの確認を通っていないので、ここで確かめる
+        if (!f.Sequence && File.Exists(path) && path != _overwriteConfirmedPath)
+        {
+            var answer = await MessageDialog.Show(this, "動画の出力", $"{L.Name(Path.GetFileName(path))} はすでにあります。上書きしますか?", ("キャンセル", false), ("上書き", true));
+            if (answer != "上書き") return;
+            _overwriteConfirmedPath = path;
+        }
         Svc.Preview.Stop();
 
         var stats = Svc.Performance.BeginExport();

@@ -7,6 +7,7 @@ using VideoBuilder.App.Shell;
 using VideoBuilder.App.Views;
 using VideoBuilder.Core;
 using VideoBuilder.Editing;
+using VideoBuilder.Media;
 
 namespace VideoBuilder.App;
 
@@ -134,13 +135,34 @@ public static class EditorCommands
         if (Main == null) return;
         extensions ??= EffectRegistry.VideoExtensions.Concat(EffectRegistry.ImageExtensions).Concat(EffectRegistry.AudioExtensions).Concat(EffectRegistry.VectorExtensions).ToArray();
         var errors = new List<string>();
-        foreach (var path in await PickMediaFilesAsync(extensions, title))
+        var paths = await PickMediaFilesAsync(extensions, title);
+        var adopt = await AskAdoptVideoSettingsAsync(MediaImport.VideoToAdopt(paths));
+        if (adopt == null) return;
+        foreach (var path in paths)
         {
-            var error = MediaImport.AddFile(path, layer, frame);
+            var error = MediaImport.AddFile(path, layer, frame, adopt.Value);
             if (error != null) errors.Add(error);
             else if (Session.Primary is { } added) layer = Math.Min(Scene.LayerCount - 1, added.Layer + (added.GroupId != null ? 2 : 1));
         }
         if (errors.Count > 0) await ShowErrorAsync(string.Join("\n", errors));
+    }
+
+    /// <summary>
+    /// まだ素材のないプロジェクトに最初の動画を入れるとき、プロジェクトの画像サイズ・フレームレートを動画に合わせるかを聞く
+    /// (新規プロジェクトで選んだ設定が、知らないうちに変わらないように)。
+    /// 合わせる動画がない・同じ設定なら聞かずに true。閉じられたら null (読み込みをやめる)。
+    /// </summary>
+    public static async Task<bool?> AskAdoptVideoSettingsAsync((string Path, MediaInfo Info)? video)
+    {
+        if (video is not { } v || Main == null) return true;
+        var s = Session.Project.Settings;
+        if (s.Width == v.Info.Width && s.Height == v.Info.Height && s.FrameRate == Rational.FromDouble(v.Info.FrameRate).ToString()) return true;
+        static string Fps(double fps) => fps.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        var r = await MessageDialog.Show(Main, "video-builder",
+            $"{L.Name(Path.GetFileName(v.Path))} は {v.Info.Width} x {v.Info.Height}・{Fps(v.Info.FrameRate)} fps です。\n" +
+            $"プロジェクトの画像サイズとフレームレート ({s.Width} x {s.Height}・{Fps(s.Fps.Value)} fps) を動画に合わせますか?",
+            ("キャンセル", false), ("今の設定のまま", false), ("動画に合わせる", true));
+        return r switch { "動画に合わせる" => true, "今の設定のまま" => false, _ => null };
     }
 
     // ---------------- 字幕 ----------------

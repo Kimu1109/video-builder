@@ -108,14 +108,39 @@ public sealed class AppSettings
         return new AppSettings();
     }
 
+    /// <summary>この起動の間だけ変えている設定 (コマンドラインの指定など)。保存するときは元の値を書く。</summary>
+    private readonly List<(Func<AppSettings, bool> StillOverridden, Action<AppSettings> Restore)> _sessionOverrides = new();
+
+    /// <summary>
+    /// この起動の間だけ設定を変える (--cpu・--theme など)。設定ファイルには元の値を保存する。
+    /// 途中で環境設定などから別の値に変えられたら、その値は保存する。
+    /// </summary>
+    public void OverrideForSession<T>(Func<AppSettings, T> get, Action<AppSettings, T> set, T value)
+    {
+        var original = get(this);
+        set(this, value);
+        _sessionOverrides.Add((s => EqualityComparer<T>.Default.Equals(get(s), value), s => set(s, original)));
+    }
+
     public void Save()
     {
         try
         {
             Directory.CreateDirectory(AppPaths.ConfigDir);
-            File.WriteAllText(AppPaths.SettingsFile, JsonSerializer.Serialize(this, Options));
+            File.WriteAllText(AppPaths.SettingsFile, ToJsonForSave());
         }
         catch { /* 保存できなくても編集は続けられる */ }
+    }
+
+    /// <summary>保存する内容。この起動の間だけ変えている設定は、元の値にして書く。</summary>
+    internal string ToJsonForSave()
+    {
+        var json = JsonSerializer.Serialize(this, Options);
+        if (_sessionOverrides.Count == 0) return json;
+        var copy = JsonSerializer.Deserialize<AppSettings>(json, Options)!;
+        foreach (var (stillOverridden, restore) in _sessionOverrides)
+            if (stillOverridden(this)) restore(copy);
+        return JsonSerializer.Serialize(copy, Options);
     }
 
     public void AddRecent(string path)

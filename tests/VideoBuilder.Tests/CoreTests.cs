@@ -209,6 +209,28 @@ public class EditorSessionTests
     }
 
     [Fact]
+    public void Edit_that_changes_nothing_leaves_no_undo_step_and_no_unsaved_mark()
+    {
+        var s = new EditorSession();
+        var o = s.AddObject(EffectRegistry.Shape, 0, 0, 30)!;
+        s.History.MarkSaved();
+        // 置けない所へのドラッグのように、動かしてから元の位置に戻した
+        s.BeginEdit("オブジェクトの移動");
+        s.Scene.Find(o.Id)!.SetRange(10, 39); s.NotifyChanged();
+        s.Scene.Find(o.Id)!.SetRange(0, 29); s.NotifyChanged();
+        s.CommitEdit();
+        Assert.False(s.IsDirty);
+        Assert.Equal("オブジェクトの追加", s.History.UndoDescription);
+
+        // 設定だけ変えたときは、履歴に残る
+        s.Edit("グリッドの設定", () => s.Project.Grid.Bpm = 90);
+        Assert.True(s.IsDirty);
+        s.Undo();
+        Assert.Equal(120, s.Project.Grid.Bpm);
+        Assert.False(s.IsDirty);
+    }
+
+    [Fact]
     public void Copy_paste_creates_new_ids()
     {
         var s = new EditorSession();

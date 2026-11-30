@@ -222,11 +222,37 @@ public sealed class EditorSession
         _editBefore = null;
         // 変わったオブジェクトだけを複製し、ほかは「編集前」の複製と共有する
         var after = Project.CloneSharing(before);
+        if (SameContent(before, after))
+        {
+            // 何も変わっていない (置けない所へのドラッグなど): 取り消しの履歴に残さず、未保存の印も付けない
+            _clean = before;
+            _lastSnapshot = before;
+            PruneSelection();
+            ProjectChanged?.Invoke();
+            return;
+        }
         History.Push(new SnapshotCommand(_editDescription, before, after, mergeKey));
         _clean = after;
         _lastSnapshot = after;
         PruneSelection();
         ProjectChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// CloneSharing で作った after が、元の before と同じ内容か。オブジェクトは同じ内容なら使い回されるので、
+    /// まず参照で比べ (ほとんどの編集はここで「変わった」と分かる)、全部同じときだけ設定なども含めて比べる。
+    /// </summary>
+    private static bool SameContent(Project before, Project after)
+    {
+        if (before.Scenes.Count != after.Scenes.Count) return false;
+        for (int i = 0; i < before.Scenes.Count; i++)
+        {
+            var a = before.Scenes[i].Objects; var b = after.Scenes[i].Objects;
+            if (a.Count != b.Count) return false;
+            for (int j = 0; j < a.Count; j++)
+                if (!ReferenceEquals(a[j], b[j])) return false;
+        }
+        return ProjectSerializer.ToJson(before) == ProjectSerializer.ToJson(after);
     }
 
     public void CancelEdit()

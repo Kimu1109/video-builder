@@ -273,12 +273,14 @@ public sealed class SimpleWorkspace : IWorkspace
     /// ファイルをストーリーボードに入れる。index は並びの何番目か (null なら選んでいるクリップの後ろ)。
     /// 音声は musicAt 秒 (落とした位置。null なら現在位置) から鳴らす。
     /// </summary>
-    public void AddFiles(IReadOnlyList<string> files, int? index, double? musicAt = null)
+    public async void AddFiles(IReadOnlyList<string> files, int? index, double? musicAt = null)
     {
         if (files.Count == 0) return;
         if (!CanEdit) { _ = EditorCommands.ShowErrorAsync("このプロジェクトは詳細編集で変更されているため、シンプル編集では追加できません。"); return; }
+        var adopt = await EditorCommands.AskAdoptVideoSettingsAsync(SimpleMedia.VideoToAdopt(_editor, files));
+        if (adopt == null) return;
         Svc.Preview.Stop();
-        var errors = SimpleMedia.AddFiles(_editor, files, index, musicAt);
+        var errors = SimpleMedia.AddFiles(_editor, files, index, musicAt, adopt.Value);
         if (_editor.SelectedId is { } id && _editor.StartOf(id) is { } start) EditorCommands.Seek(start);
         if (errors.Count > 0) _ = EditorCommands.ShowErrorAsync(string.Join("\n", errors));
     }

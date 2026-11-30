@@ -840,14 +840,16 @@ public sealed class TimelineCanvas : Control
     /// ファイルをタイムラインに置く。pos (このコントロール内の座標) のレイヤー・フレームから置き始め、
     /// 2 つ目以降は下のレイヤーへ順に置く。pos が null なら現在位置に置く。
     /// </summary>
-    public void DropFiles(IReadOnlyList<string> paths, Point? pos)
+    public async void DropFiles(IReadOnlyList<string> paths, Point? pos)
     {
         var (layer, frame) = pos is { } p ? DropCell(p) : (0, _session.CurrentFrame);
+        var adopt = await EditorCommands.AskAdoptVideoSettingsAsync(MediaImport.VideoToAdopt(paths));
+        if (adopt == null) return;
         var errors = new List<string>();
         foreach (var path in paths)
         {
             if (Directory.Exists(path)) { errors.Add($"フォルダは置けません: {L.Name(Path.GetFileName(path))}"); continue; }
-            var error = MediaImport.AddFile(path, layer, frame);
+            var error = MediaImport.AddFile(path, layer, frame, adopt.Value);
             if (error != null) { errors.Add(error); continue; }
             var added = _session.Primary;
             if (added != null) layer = Math.Min(Scene.LayerCount - 1, added.Layer + (added.GroupId != null ? 2 : 1));
