@@ -13,6 +13,9 @@ public enum EffectCategory
     AudioFilter,   // 音声のエフェクト
 }
 
+/// <summary>選択肢の分類。Items は Choices の番号 (メニューに出す順)。Icon は Icons.axaml のリソースキー。</summary>
+public sealed record ChoiceGroup(string Name, string? Icon, int[] Items);
+
 public sealed class ParamDefinition
 {
     public required string Key { get; init; }
@@ -24,6 +27,13 @@ public sealed class ParamDefinition
     public int Decimals { get; init; } = 1;
     public string DefaultText { get; init; } = "";
     public string[] Choices { get; init; } = Array.Empty<string>();
+    /// <summary>
+    /// 選択肢が多いときの分類。設定画面では、分類のサブメニューと検索で選ぶ (AviUtl 形式のメニュー + 検索)。
+    /// どの分類にも入っていない選択肢 (「なし」など) は、メニューの先頭にそのまま出す。null なら普通のプルダウン。
+    /// </summary>
+    public IReadOnlyList<ChoiceGroup>? ChoiceGroups { get; init; }
+    /// <summary>選択肢ごとの検索用の別名 (Choices と同じ番号)。null や足りない分は別名なし。</summary>
+    public IReadOnlyList<IReadOnlyList<string>>? ChoiceKeywords { get; init; }
     /// <summary>ファイル選択ダイアログ用の拡張子。</summary>
     public string[] FileExtensions { get; init; } = Array.Empty<string>();
 

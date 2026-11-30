@@ -83,6 +83,17 @@
     <Setter Property="Background" Value="{DynamicResource Bg.Input}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
   </Style>
+  <!-- 分類のメニュー + 検索で選ぶ選択肢 (GroupedChoiceBox)。プルダウン (ComboBox) と同じ見た目にする -->
+  <Style Selector="Button.combo">
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="Padding" Value="6,1,8,1" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Background" Value="{DynamicResource Bg.Input}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
   <Style Selector="ComboBoxItem">
     <Setter Property="Padding" Value="8,3" />
     <Setter Property="FontSize" Value="12" />

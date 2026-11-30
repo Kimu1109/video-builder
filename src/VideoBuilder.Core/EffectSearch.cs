@@ -16,23 +16,33 @@ public static class EffectSearch
     /// defs から query に当たるものを、当たり方の良い順に返す (同じなら defs の順)。query が空なら空。
     /// translate を渡すと、名前・説明を訳したもの (英語の表示のとき) でも探す。
     /// </summary>
-    public static IReadOnlyList<Hit> Search(IEnumerable<EffectDefinition> defs, string? query, Func<string, string>? translate = null)
+    public static IReadOnlyList<Hit> Search(IEnumerable<EffectDefinition> defs, string? query, Func<string, string>? translate = null) =>
+        SearchItems(defs, d => new Fields(d.Name, d.Description, d.Keywords, d.Group, d.Id.Contains('.') ? d.Id[(d.Id.IndexOf('.') + 1)..] : d.Id), query, translate)
+            .Select(h => new Hit(h.Item, h.Score, h.Matched)).ToList();
+
+    /// <summary>探す対象の文字 (名前・説明・別名・分類・ID)。エフェクト以外 (トランジションの種類などの選択肢) も同じ探し方にする。</summary>
+    public sealed record Fields(string Name, string? Description, IReadOnlyList<string> Keywords, string? Group, string? Id = null);
+
+    /// <summary>
+    /// items から query に当たるものを、当たり方の良い順に返す (同じなら items の順)。query が空なら空。
+    /// Matched は、名前ではなく別名で当たったときの、その別名。translate を渡すと、名前・説明を訳したものでも探す。
+    /// </summary>
+    public static IReadOnlyList<(T Item, int Score, string? Matched)> SearchItems<T>(IEnumerable<T> items, Func<T, Fields> fields, string? query, Func<string, string>? translate = null)
     {
         var terms = (query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select(Normalize).Where(t => t.Length > 0).Distinct().ToList();
-        if (terms.Count == 0) return Array.Empty<Hit>();
-        var hits = new List<(Hit Hit, int Index)>();
+        if (terms.Count == 0) return Array.Empty<(T, int, string?)>();
+        var hits = new List<(T Item, int Score, string? Matched, int Index)>();
         int index = 0;
-        foreach (var d in defs)
+        foreach (var item in items)
         {
-            var hit = Match(d, terms, translate);
-            if (hit != null) hits.Add((hit, index));
+            if (Match(fields(item), terms, translate) is { } m) hits.Add((item, m.Score, m.Matched, index));
             index++;
         }
-        return hits.OrderByDescending(h => h.Hit.Score).ThenBy(h => h.Index).Select(h => h.Hit).ToList();
+        return hits.OrderByDescending(h => h.Score).ThenBy(h => h.Index).Select(h => (h.Item, h.Score, h.Matched)).ToList();
     }
 
-    private static Hit? Match(EffectDefinition d, List<string> terms, Func<string, string>? translate)
+    private static (int Score, string? Matched)? Match(Fields d, List<string> terms, Func<string, string>? translate)
     {
         var names = new List<string> { Normalize(d.Name) };
         var descriptions = new List<string>();
@@ -44,7 +54,7 @@ public static class EffectSearch
         }
         var keywords = d.Keywords.Select(k => (Raw: k, Key: Normalize(k))).Where(k => k.Key.Length > 0).ToList();
         string group = d.Group != null ? Normalize(d.Group) : "";
-        string id = Normalize(d.Id.Contains('.') ? d.Id[(d.Id.IndexOf('.') + 1)..] : d.Id);
+        string id = Normalize(d.Id);
 
         int total = 0;
         bool nameHit = false;
@@ -62,13 +72,13 @@ public static class EffectSearch
                 if (g > matchedScore) { matchedScore = g; matched = raw; }
             }
             foreach (var desc in descriptions) if (desc.Contains(term)) best = Math.Max(best, 20);
-            if (id.Contains(term)) best = Math.Max(best, 15);
+            if (id.Length > 0 && id.Contains(term)) best = Math.Max(best, 15);
             // 分類の名前に当たったら少し上げる (「ぼかし」なら、ぼかしの分類のものを、ほかの分類で別名が当たったものより前に)
             if (group.Length > 0 && group.Contains(term)) best = best == 0 ? 30 : best + 10;
             if (best == 0) return null;
             total += best;
         }
-        return new Hit(d, total, nameHit ? null : matched);
+        return (total, nameHit ? null : matched);
     }
 
     private static int Grade(string text, string term, int exact, int prefix, int contains) =>

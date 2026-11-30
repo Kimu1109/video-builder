@@ -176,6 +176,15 @@ public sealed class ClipPanel : UserControl
         _body.Children.Add(Small("素材の付け替え...", () => _ = EditorCommands.CheckMissingFilesAsync(always: true)));
     }
 
+    /// <summary>切り替え効果の種類 (0 = なし)。分類のメニュー + 検索で選ぶ (設計書 22.69)。index が -1 なら空欄 (選んだクリップで違う)。</summary>
+    private static GroupedChoiceBox TransitionChoice(int index, Action<int> changed)
+    {
+        var box = new GroupedChoiceBox(Transitions, TransitionCatalog.GroupsWithOffset(1), TransitionCatalog.KeywordsWithOffset(1)) { PlaceholderText = "(クリップによって違う)" };
+        box.SelectedIndex = index;
+        box.Changed += changed;
+        return box;
+    }
+
     private static ComboBox Combo(string[] items, int index, Action<int> changed)
     {
         var c = new ComboBox { ItemsSource = items, SelectedIndex = index, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -327,7 +336,7 @@ public sealed class ClipPanel : UserControl
         int Common(Func<StoryClip, int> value) => clips.Select(value).Distinct().Count() == 1 ? value(clips[0]) : -1;
 
         Heading("切り替え効果");
-        Row("種類", Combo(Transitions, Common(c => Math.Clamp(c.Transition, 0, EffectRegistry.TransitionTypes.Length)), i => ApplySelected("切り替え効果の変更", x => x.Transition = i)));
+        Row("種類", TransitionChoice(Common(c => Math.Clamp(c.Transition, 0, EffectRegistry.TransitionTypes.Length)), i => ApplySelected("切り替え効果の変更", x => x.Transition = i)));
         Row("長さ (秒)", Seconds(clips[0].TransitionSeconds, 0.1, 10, v => ApplySelected("切り替え効果の長さ", x => x.TransitionSeconds = v)));
 
         Heading("効果");
@@ -436,7 +445,7 @@ public sealed class ClipPanel : UserControl
 
         // ---- 切り替え効果 ----
         Heading("切り替え効果");
-        Row("種類", Combo(Transitions, Math.Clamp(c.Transition, 0, EffectRegistry.TransitionTypes.Length), i => Apply("切り替え効果の変更", x => x.Transition = i)));
+        Row("種類", TransitionChoice(Math.Clamp(c.Transition, 0, EffectRegistry.TransitionTypes.Length), i => Apply("切り替え効果の変更", x => x.Transition = i)));
         Row("長さ (秒)", Seconds(c.TransitionSeconds, 0.1, 10, v => Apply("切り替え効果の長さ", x => x.TransitionSeconds = v)));
         Note(_editor.Board?.Clips.IndexOf(c) == 0 ? "先頭のクリップでは、黒い画面から切り替わります。" : "前のクリップから、このクリップへ切り替わるときの効果です。");
         if (c.Transition > 0 && _editor.Layout.Find(c.Id) is { } span)

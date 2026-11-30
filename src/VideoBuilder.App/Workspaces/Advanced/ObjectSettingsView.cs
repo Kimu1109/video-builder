@@ -767,6 +767,14 @@ public sealed class ObjectSettingsView : UserControl
 
     private Control BuildChoice(Slot slot, ParamDefinition p)
     {
+        if (p.ChoiceGroups != null)
+        {
+            // 選択肢が多いもの (トランジションの種類など): 分類のメニュー + 検索で選ぶ (設計書 22.69)
+            var box = new GroupedChoiceBox(p.Choices, p.ChoiceGroups, p.ChoiceKeywords);
+            box.Changed += i => { if (!_refreshing) SetValue(slot, p.Key, i.ToString()); };
+            _refreshers.Add(() => { var e = slot.Effect(); if (e != null) box.SelectedIndex = Math.Clamp(e.GetInt(p.Key), 0, p.Choices.Length - 1); });
+            return box;
+        }
         var combo = new ComboBox { ItemsSource = p.Choices };
         combo.SelectionChanged += (_, _) => { if (!_refreshing && combo.SelectedIndex >= 0) SetValue(slot, p.Key, combo.SelectedIndex.ToString()); };
         _refreshers.Add(() => { var e = slot.Effect(); if (e != null) combo.SelectedIndex = Math.Clamp(e.GetInt(p.Key), 0, p.Choices.Length - 1); });

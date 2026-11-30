@@ -312,7 +312,8 @@ public static class EffectRegistry
             T("rotation", "回転", -3600, 3600, 0, 2, -360, 360), T("radius", "角の丸み", 0, 4000, 40, 0, 0, 500),
             T("feather", "ぼかし", 0, 1000, 0, 0, 0, 200), C("invert", "反転 (図形の外側を残す)"));
         F("filter.transition", "トランジション", "Icon.Transition",
-            new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = TransitionTypes },
+            new ParamDefinition { Key = "type", Name = "種類", Kind = ParamKind.Choice, Choices = TransitionTypes,
+                ChoiceGroups = TransitionCatalog.Groups, ChoiceKeywords = TransitionCatalog.Keywords },
             T("in", "イン (秒)", 0, 60, 0.5, 2, 0, 5), T("out", "アウト (秒)", 0, 60, 0, 2, 0, 5), T("feather", "ぼかし", 0, 1000, 20, 0, 0, 200),
             // 弾んで登場 (26)
             new() { Key = "height", Name = "高さ", Min = -1000, Max = 1000, Default = 200, Decimals = 0, ShowWhenKey = "type", ShowWhenValues = new[] { 26 } },
@@ -332,7 +333,8 @@ public static class EffectRegistry
             // ストーリーボードが、重なった 2 つのクリップの奥の方に付ける (切り抜くだけの役なら、手前の絵が切り抜かれるので何もしない)。設定画面には出さない
             new ParamDefinition { Key = "under", Name = "奥のクリップ", Kind = ParamKind.Check, ShowWhenKey = "type", ShowWhenValues = Array.Empty<int>() },
             new ParamDefinition { Key = "ease", Name = "動き方", Kind = ParamKind.Choice, Choices = TransitionEasings },
-            new ParamDefinition { Key = "outType", Name = "アウトの種類", Kind = ParamKind.Choice, Choices = new[] { "インと同じ" }.Concat(TransitionTypes).ToArray() });
+            new ParamDefinition { Key = "outType", Name = "アウトの種類", Kind = ParamKind.Choice, Choices = new[] { "インと同じ" }.Concat(TransitionTypes).ToArray(),
+                ChoiceGroups = TransitionCatalog.GroupsWithOffset(1), ChoiceKeywords = TransitionCatalog.KeywordsWithOffset(1) });
         // ---- ぼかし・光 (重い処理は複数スレッド・縮小計算で速くしている) ----
         F("filter.glow", "グロー", "Icon.LightMode",
             T("strength", "強さ", 0, 400, 100, 1, 0, 300), T("radius", "拡散", 0, 1000, 20, 0, 0, 200),
