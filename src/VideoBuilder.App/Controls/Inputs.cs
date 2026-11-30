@@ -289,10 +289,30 @@ public static class Menus
     /// <summary>エフェクトを追加する画面での分類。分類のないプラグインの効果は「プラグイン」、組み込みは「切り替え・その他」。</summary>
     public static string GroupOf(EffectDefinition d) => d.Group ?? (EffectRegistry.IsBuiltin(d.Id) ? "切り替え・その他" : "プラグイン");
 
+    /// <summary>エフェクトの分類のアイコン (メニューのサブメニューと検索画面の見出しに出す)。知らない分類 (プラグインが付けたもの) は「プラグイン」と同じ。</summary>
+    public static string GroupIcon(string group) => group switch
+    {
+        "色" => "Palette",
+        "ぼかし" => "BlurOn",
+        "光" => "Flare",
+        "縁・輪郭" => "BorderStyle",
+        "キー (透過)" => "Colorize",
+        "変形" => "Transform",
+        "切り抜き・マスク" => "Crop",
+        "動き・配置" => "Animation",
+        "質感" => "Texture",
+        "時間・合成" => "Layers",
+        "生成" => "Celebration",
+        "切り替え・その他" => "Transition",
+        _ => "Extension",
+    };
+
     /// <summary>
     /// エフェクトを追加するメニューの項目。分類 (EffectDefinition.Group) ごとのサブメニューにまとめる
     /// (分類のないプラグインの効果は「プラグイン」に入れる)。どれも分類がなければ (音声のエフェクトなど) 並べるだけ。
-    /// 先頭には、search を渡せば「検索して追加...」を、最近使ったエフェクトがあればそれを出す。項目のツールチップは説明。
+    /// AviUtl のように分類のサブメニューから選ぶのが主で、検索は先頭の「検索...」からすぐ開ける (設計書 22.68)。
+    /// 先頭には、search を渡せば「検索...」を、最近使ったエフェクトがあれば「最近使った」のサブメニューを出す。
+    /// 分類のサブメニューにはアイコン (GroupIcon) を付ける。項目のツールチップは説明。
     /// </summary>
     public static IEnumerable<object> Effects(IEnumerable<EffectDefinition> defs, Action<EffectDefinition> add, Action? search = null)
     {
@@ -309,20 +329,15 @@ public static class Menus
             return item;
         }
         var head = new List<object>();
-        if (search != null) head.Add(Item("検索して追加...", "Search", search, Shortcuts.First("effect.add")));
+        if (search != null) head.Add(Item("検索...", "Search", search, Shortcuts.First("effect.add")));
         var recent = Svc.Settings.RecentEffects.Select(id => list.FirstOrDefault(d => d.Id == id)).OfType<EffectDefinition>().Take(EffectPicker.RecentCount).ToList();
-        if (recent.Count > 0)
-        {
-            head.Add(Sep());
-            head.Add(new MenuItem { Header = "最近使った", IsEnabled = false, Icon = new Icon("History") });
-            head.AddRange(recent.Select(Leaf));
-        }
+        if (recent.Count > 0) head.Add(Sub("最近使った", "History", recent.Select(Leaf)));
         if (head.Count > 0) head.Add(Sep());
         if (list.All(d => d.Group == null && EffectRegistry.IsBuiltin(d.Id))) return head.Concat(list.Select(Leaf)).ToList();
         var order = EffectRegistry.FilterGroups.ToList();
         return head.Concat(list.GroupBy(GroupOf)
             .OrderBy(g => order.IndexOf(g.Key) is var i && i >= 0 ? i : order.Count)
-            .Select(g => (object)Sub(g.Key, null, g.Select(Leaf))))
+            .Select(g => (object)Sub(g.Key, GroupIcon(g.Key), g.Select(Leaf))))
             .ToList();
     }
 

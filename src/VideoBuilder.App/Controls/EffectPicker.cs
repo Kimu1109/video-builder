@@ -82,7 +82,7 @@ public sealed class EffectPicker : Border
                 var order = EffectRegistry.FilterGroups.ToList();
                 foreach (var g in _defs.GroupBy(Menus.GroupOf).OrderBy(g => order.IndexOf(g.Key) is var i && i >= 0 ? i : order.Count))
                 {
-                    Header(g.Key, null);
+                    Header(g.Key, Menus.GroupIcon(g.Key));
                     foreach (var d in g) Row(d, null, showGroup: false);
                 }
             }
