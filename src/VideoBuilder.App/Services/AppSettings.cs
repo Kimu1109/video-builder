@@ -23,6 +23,8 @@ public sealed class AppSettings
     public EditorMode EditorMode { get; set; } = EditorMode.Advanced;
     /// <summary>パフォーマンスチェックモード (プレビューの描画時間・FPS・出力の内訳などを表示する)。</summary>
     public bool PerformanceMode { get; set; }
+    /// <summary>パフォーマンスの詳細の窓を開いたまま終了したか (次の起動でも開く)。</summary>
+    public bool PerformanceWindowOpen { get; set; }
     public ThemeMode Theme { get; set; } = ThemeMode.System;
     public AccentMode Accent { get; set; } = AccentMode.System;
     public string CustomAccent { get; set; } = "#2F80ED";
@@ -73,6 +75,14 @@ public sealed class AppSettings
     public bool AdaptivePlaybackResolution { get; set; } = true;
     public double DefaultObjectSeconds { get; set; } = 3;
     public List<string> RecentFiles { get; set; } = new();
+    /// <summary>メインウィンドウの大きさ・位置・最大化 (次に起動したときに戻す)。0 なら既定の大きさ。</summary>
+    public double WindowWidth { get; set; }
+    public double WindowHeight { get; set; }
+    public int? WindowX { get; set; }
+    public int? WindowY { get; set; }
+    public bool WindowMaximized { get; set; }
+    /// <summary>ファイルを選ぶ画面で、用途ごとに前回使ったフォルダ (PickerFolders)。</summary>
+    public Dictionary<string, string> LastFolders { get; set; } = new();
     /// <summary>最近追加したエフェクトの ID (新しい順)。エフェクトを追加する画面の「最近使った」に出す。</summary>
     public List<string> RecentEffects { get; set; } = new();
     /// <summary>最近選んだフォント (新しい順。フォントを選ぶ画面の先頭に出す)。</summary>
@@ -108,14 +118,39 @@ public sealed class AppSettings
         return new AppSettings();
     }
 
+    /// <summary>この起動の間だけ変えている設定 (コマンドラインの指定など)。保存するときは元の値を書く。</summary>
+    private readonly List<(Func<AppSettings, bool> StillOverridden, Action<AppSettings> Restore)> _sessionOverrides = new();
+
+    /// <summary>
+    /// この起動の間だけ設定を変える (--cpu・--theme など)。設定ファイルには元の値を保存する。
+    /// 途中で環境設定などから別の値に変えられたら、その値は保存する。
+    /// </summary>
+    public void OverrideForSession<T>(Func<AppSettings, T> get, Action<AppSettings, T> set, T value)
+    {
+        var original = get(this);
+        set(this, value);
+        _sessionOverrides.Add((s => EqualityComparer<T>.Default.Equals(get(s), value), s => set(s, original)));
+    }
+
     public void Save()
     {
         try
         {
             Directory.CreateDirectory(AppPaths.ConfigDir);
-            File.WriteAllText(AppPaths.SettingsFile, JsonSerializer.Serialize(this, Options));
+            File.WriteAllText(AppPaths.SettingsFile, ToJsonForSave());
         }
         catch { /* 保存できなくても編集は続けられる */ }
+    }
+
+    /// <summary>保存する内容。この起動の間だけ変えている設定は、元の値にして書く。</summary>
+    internal string ToJsonForSave()
+    {
+        var json = JsonSerializer.Serialize(this, Options);
+        if (_sessionOverrides.Count == 0) return json;
+        var copy = JsonSerializer.Deserialize<AppSettings>(json, Options)!;
+        foreach (var (stillOverridden, restore) in _sessionOverrides)
+            if (stillOverridden(this)) restore(copy);
+        return JsonSerializer.Serialize(copy, Options);
     }
 
     public void AddRecent(string path)

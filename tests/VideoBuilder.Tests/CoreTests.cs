@@ -209,6 +209,110 @@ public class EditorSessionTests
     }
 
     [Fact]
+    public void Duplicate_places_a_copy_right_after_the_selection()
+    {
+        var s = new EditorSession();
+        var o = s.AddObject(EffectRegistry.Shape, 2, 10, 30)!;
+        s.DuplicateSelected();
+        var copy = Assert.Single(s.Scene.Objects, x => x.Id != o.Id);
+        Assert.Equal((2, 40, 69), (copy.Layer, copy.Start, copy.End));
+        Assert.Equal(copy.Id, s.Primary!.Id);
+    }
+
+    [Fact]
+    public void Ripple_delete_closes_the_gap_on_the_same_layer_and_keeps_linked_audio_in_sync()
+    {
+        var s = new EditorSession();
+        var a = s.AddMediaFile("/tmp/a.mp4", 0, 0, 30, hasAudio: true)!;
+        var b = s.AddMediaFile("/tmp/b.mp4", 0, 30, 30, hasAudio: true)!;
+        var other = s.AddObject(EffectRegistry.Shape, 5, 40, 10)!;   // 別のレイヤーは動かさない
+        var bAudio = s.Scene.Objects.Single(x => x.GroupId == b.GroupId && x.Id != b.Id);
+        s.Select(a.Id);
+        s.DeleteSelectedAndClose();
+        Assert.Equal(0, s.Scene.Find(b.Id)!.Start);
+        Assert.Equal(0, s.Scene.Find(bAudio.Id)!.Start);
+        Assert.Equal(40, s.Scene.Find(other.Id)!.Start);
+        Assert.Equal(3, s.Scene.Objects.Count);
+        s.Undo();
+        Assert.Equal(30, s.Scene.Find(b.Id)!.Start);
+    }
+
+    [Fact]
+    public void Paste_insert_pushes_later_objects_back()
+    {
+        var s = new EditorSession();
+        var a = s.AddObject(EffectRegistry.Shape, 0, 0, 20)!;
+        var b = s.AddObject(EffectRegistry.Shape, 0, 20, 20)!;
+        s.Select(a.Id);
+        s.CopySelected();
+        Assert.True(s.PasteInsert(0, 20));
+        Assert.Equal(40, s.Scene.Find(b.Id)!.Start);
+        Assert.Equal(3, s.Scene.Objects.Count(o => o.Layer == 0));
+    }
+
+    [Fact]
+    public void Inserting_and_deleting_layers_shift_objects_layer_settings_and_parent_numbers()
+    {
+        var s = new EditorSession();
+        var parent = s.AddObject(EffectRegistry.Shape, 2, 0, 30)!;
+        var child = s.AddObject(EffectRegistry.Shape, 4, 0, 30)!;
+        s.Edit("親", () => s.Scene.Find(child.Id)!.Draw!.Tracks["parent"].Values[0] = 3);   // レイヤー 3 (0 始まりで 2)
+        s.RenameLayer(2, "背景");
+        Assert.True(s.InsertLayer(1));
+        Assert.Equal(3, s.Scene.Find(parent.Id)!.Layer);
+        Assert.Equal(5, s.Scene.Find(child.Id)!.Layer);
+        Assert.Equal(4, s.Scene.Find(child.Id)!.Draw!.Tracks["parent"].Values[0]);
+        Assert.Equal("背景", s.Scene.GetLayer(3).Name);
+
+        s.DeleteLayer(3);   // 親のレイヤーを消す
+        Assert.Null(s.Scene.Find(parent.Id));
+        Assert.Equal(4, s.Scene.Find(child.Id)!.Layer);
+        Assert.Equal(0, s.Scene.Find(child.Id)!.Draw!.Tracks["parent"].Values[0]);
+        Assert.Equal("", s.Scene.GetLayer(3).Name);
+    }
+
+    [Fact]
+    public void Rescaling_frames_keeps_time_and_adjacent_objects_do_not_overlap()
+    {
+        var p = new Project();
+        var scene = p.Scenes[0];
+        var a = new TimelineObject { Layer = 0, Start = 0, End = 29, KeyFrames = { 15 } };
+        var b = new TimelineObject { Layer = 0, Start = 30, End = 44, SourceOffsetFrames = 10 };
+        scene.Objects.Add(a); scene.Objects.Add(b);
+        scene.RangeEnd = 44;
+        p.RescaleFrames(60.0 / 30);
+        Assert.Equal((0, 59), (a.Start, a.End));
+        Assert.Equal(new[] { 30 }, a.KeyFrames);
+        Assert.Equal((60, 89, 20), (b.Start, b.End, b.SourceOffsetFrames));
+        Assert.Equal(89, scene.RangeEnd);
+
+        p.RescaleFrames(24.0 / 60);   // 割り切れないときも、隣り合うものは重ならない
+        Assert.Equal(a.End + 1, b.Start);
+    }
+
+    [Fact]
+    public void Edit_that_changes_nothing_leaves_no_undo_step_and_no_unsaved_mark()
+    {
+        var s = new EditorSession();
+        var o = s.AddObject(EffectRegistry.Shape, 0, 0, 30)!;
+        s.History.MarkSaved();
+        // 置けない所へのドラッグのように、動かしてから元の位置に戻した
+        s.BeginEdit("オブジェクトの移動");
+        s.Scene.Find(o.Id)!.SetRange(10, 39); s.NotifyChanged();
+        s.Scene.Find(o.Id)!.SetRange(0, 29); s.NotifyChanged();
+        s.CommitEdit();
+        Assert.False(s.IsDirty);
+        Assert.Equal("オブジェクトの追加", s.History.UndoDescription);
+
+        // 設定だけ変えたときは、履歴に残る
+        s.Edit("グリッドの設定", () => s.Project.Grid.Bpm = 90);
+        Assert.True(s.IsDirty);
+        s.Undo();
+        Assert.Equal(120, s.Project.Grid.Bpm);
+        Assert.False(s.IsDirty);
+    }
+
+    [Fact]
     public void Copy_paste_creates_new_ids()
     {
         var s = new EditorSession();

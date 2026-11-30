@@ -160,6 +160,13 @@ public sealed class AdvancedWorkspace : IWorkspace
         return _settingsView.OpenEffectPicker() ?? EffectPicker.Show(Timeline, EffectRegistry.FiltersFor(o), f => _session.AddFilter(o, f.Id));
     }
 
+    public void EditText()
+    {
+        ShowSettingsPanel();
+        // プロパティの表示が選択に追いついてから、文字の入力欄へ移る
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => _settingsView.FocusText(), Avalonia.Threading.DispatcherPriority.Background);
+    }
+
     public void ShowSettingsPanel()
     {
         if (_docked || _shell == null) return;
@@ -191,6 +198,9 @@ public sealed class AdvancedWorkspace : IWorkspace
         shell.Track(Menus.Item("コピー", "Copy", Copy, Shortcuts.First("edit.copy")), Selected),
         shell.Track(Menus.Item("貼り付け", "Paste", Paste, Shortcuts.First("edit.paste")), () => CanPaste),
         shell.Track(Menus.Item("削除", "Delete", Delete, Shortcuts.First("edit.delete")), Selected),
+        shell.Track(Menus.Item("削除して詰める", null, _session.DeleteSelectedAndClose, Shortcuts.First("edit.rippleDelete")), Selected),
+        shell.Track(Menus.Item("複製", "Copy", _session.DuplicateSelected, Shortcuts.First("edit.duplicate")), Selected),
+        Menus.Item("すべて選択", "SelectAll", SelectAll, Shortcuts.First("edit.selectAll")),
         Menus.Sep(),
         shell.Track(Menus.Item("現在位置で分割", "Split", Split, Shortcuts.First("edit.split")), Selected),
         shell.Track(Menus.Item("キーフレームを追加", "AddDiamond", EditorCommands.AddKeyFrame, Shortcuts.First("edit.addKey")), Selected),
@@ -268,6 +278,11 @@ public sealed class AdvancedWorkspace : IWorkspace
 
     public void RevealFrame(int frame) => Timeline.Canvas.EnsureFrameVisible(frame);
 
-    public void ChangeProjectSettings(ProjectSettings settings) =>
-        _session.Edit("プロジェクト設定の変更", () => _session.Project.Settings = settings);
+    public void ChangeProjectSettings(ProjectSettings settings, bool keepTime = false) =>
+        _session.Edit("プロジェクト設定の変更", () =>
+        {
+            double before = _session.Project.Settings.Fps.Value, after = settings.Fps.Value;
+            if (keepTime && before > 0 && after > 0) _session.Project.RescaleFrames(after / before);
+            _session.Project.Settings = settings;
+        });
 }

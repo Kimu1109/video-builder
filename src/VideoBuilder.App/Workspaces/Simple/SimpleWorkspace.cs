@@ -193,7 +193,7 @@ public sealed class SimpleWorkspace : IWorkspace
         shell.Track(Labeled("Movie", "ビデオと写真", "ビデオと写真の追加", () => _ = AddVisualsAsync()), () => CanEdit),
         shell.Track(Labeled("Title", "タイトル", "タイトルの追加 (選んでいるクリップの前)", AddTitle), () => CanEdit),
         shell.Track(Labeled("Title", "キャプション", "選んでいるクリップにキャプションを付ける", AddCaption), () => ClipSelected() && _editor.SelectedClip!.Kind != StoryClipKind.Title),
-        shell.Track(Labeled("MusicNote", "音楽", "音楽の追加 (現在位置から鳴らす)", () => _ = AddMusicAsync()), () => CanEdit),
+        shell.Track(Labeled("MusicNote", "音楽", "音楽の追加 (最初の音楽は先頭から、2 つ目からは現在位置から鳴らす)", () => _ = AddMusicAsync()), () => CanEdit),
         ShellToolbar.Divider(),
         shell.Track(new IconButton("Split", "現在位置で分割 (S)", Split), () => CanEdit),
         shell.Track(new IconButton("Delete", "削除 (Delete)", Delete), Selected),
@@ -256,7 +256,9 @@ public sealed class SimpleWorkspace : IWorkspace
         var files = await EditorCommands.PickMediaFilesAsync(EffectRegistry.AudioExtensions.Concat(EffectRegistry.VideoExtensions).ToArray(), "音楽");
         if (files.Count == 0) return;
         var errors = new List<string>();
-        double at = Math.Round(_editor.Project.FrameToSeconds(_session.CurrentFrame), 3);
+        // 最初の音楽 (BGM) は先頭から鳴らす。2 つ目からは現在位置から (以前はいつも現在位置からで、BGM が途中から始まりやすかった)
+        bool first = _editor.Board is not { Music.Count: > 0 };
+        double at = first ? 0 : Math.Round(_editor.Project.FrameToSeconds(_session.CurrentFrame), 3);
         foreach (var path in files)
         {
             var r = SimpleMedia.FromFile(path);
@@ -273,12 +275,14 @@ public sealed class SimpleWorkspace : IWorkspace
     /// ファイルをストーリーボードに入れる。index は並びの何番目か (null なら選んでいるクリップの後ろ)。
     /// 音声は musicAt 秒 (落とした位置。null なら現在位置) から鳴らす。
     /// </summary>
-    public void AddFiles(IReadOnlyList<string> files, int? index, double? musicAt = null)
+    public async void AddFiles(IReadOnlyList<string> files, int? index, double? musicAt = null)
     {
         if (files.Count == 0) return;
         if (!CanEdit) { _ = EditorCommands.ShowErrorAsync("このプロジェクトは詳細編集で変更されているため、シンプル編集では追加できません。"); return; }
+        var adopt = await EditorCommands.AskAdoptVideoSettingsAsync(SimpleMedia.VideoToAdopt(_editor, files));
+        if (adopt == null) return;
         Svc.Preview.Stop();
-        var errors = SimpleMedia.AddFiles(_editor, files, index, musicAt);
+        var errors = SimpleMedia.AddFiles(_editor, files, index, musicAt, adopt.Value);
         if (_editor.SelectedId is { } id && _editor.StartOf(id) is { } start) EditorCommands.Seek(start);
         if (errors.Count > 0) _ = EditorCommands.ShowErrorAsync(string.Join("\n", errors));
     }
@@ -357,12 +361,15 @@ public sealed class SimpleWorkspace : IWorkspace
 
     public void RevealFrame(int frame) => Strip.EnsureFrameVisible(frame);
 
-    public void ChangeProjectSettings(ProjectSettings settings)
+    public void ChangeProjectSettings(ProjectSettings settings, bool keepTime = false)
     {
+        // ストーリーボードは秒で持っているので、作り直せば再生時間はそのまま (keepTime は作り直せないときだけ使う)
         // 画像サイズが変わると写真の大きさの合わせ方も変わるので、ストーリーボードから作り直す
         bool rebuild = _editor.Board != null && _editor.CanEdit;
         _session.Edit("プロジェクト設定の変更", () =>
         {
+            double before = _session.Project.Settings.Fps.Value, after = settings.Fps.Value;
+            if (!rebuild && keepTime && before > 0 && after > 0) _session.Project.RescaleFrames(after / before);
             _session.Project.Settings = settings;
             if (rebuild) StoryboardCompiler.Apply(_session.Project);
         });

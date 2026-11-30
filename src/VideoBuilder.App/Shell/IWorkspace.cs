@@ -72,6 +72,11 @@ public interface IWorkspace
     void ExternalDragLeft();
     /// <summary>現在位置が移った (シークした) ので、見える所までスクロールする。</summary>
     void RevealFrame(int frame);
-    /// <summary>プロジェクト設定 (画像サイズ・フレームレート) を変える (1 回の取り消し)。</summary>
-    void ChangeProjectSettings(ProjectSettings settings);
+    /// <summary>
+    /// プロジェクト設定 (画像サイズ・フレームレート) を変える (1 回の取り消し)。
+    /// keepTime なら、フレームレートが変わっても再生時間が変わらないよう、オブジェクトのフレーム位置を合わせる。
+    /// </summary>
+    void ChangeProjectSettings(ProjectSettings settings, bool keepTime = false);
+    /// <summary>選んでいるオブジェクトの文字を入力する (プレビューでテキストをダブルクリックしたとき)。</summary>
+    void EditText() { }
 }

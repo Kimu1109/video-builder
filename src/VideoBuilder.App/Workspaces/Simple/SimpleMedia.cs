@@ -91,12 +91,25 @@ public static class SimpleMedia
         _ => 0,
     };
 
+    /// <summary>まだ素材のないプロジェクト (タイトルだけはあってもよい) か。最初の動画に画像サイズとフレームレートを合わせる。</summary>
+    private static bool CanAdopt(StoryboardEditor editor) =>
+        editor.CanEdit && !(editor.Board?.Clips.Any(c => c.UsesFile) ?? false) && editor.Project.Scenes.Skip(1).All(s => s.Objects.Count == 0);
+
+    /// <summary>paths を入れると、プロジェクトの画像サイズ・フレームレートが合わせられる動画 (最初の動画)。なければ null。</summary>
+    public static (string Path, MediaInfo Info)? VideoToAdopt(StoryboardEditor editor, IEnumerable<string> paths)
+    {
+        if (!CanAdopt(editor)) return null;
+        foreach (var path in paths)
+            if (MediaImport.ProbeVideo(path) is { } v) return v;
+        return null;
+    }
+
     /// <summary>
     /// ファイルをストーリーボードに入れる。映像は index の位置 (null なら選んでいるクリップの後ろ) に、
     /// 音声は musicAt 秒 (null なら現在位置) から鳴らす。
-    /// 入れられなかったファイルの理由を返す。
+    /// 入れられなかったファイルの理由を返す。adoptSettings が false なら、プロジェクトの画像サイズ・フレームレートを動画に合わせない。
     /// </summary>
-    public static List<string> AddFiles(StoryboardEditor editor, IEnumerable<string> paths, int? index = null, double? musicAt = null)
+    public static List<string> AddFiles(StoryboardEditor editor, IEnumerable<string> paths, int? index = null, double? musicAt = null, bool adoptSettings = true)
     {
         var errors = new List<string>();
         var clips = new List<StoryClip>();
@@ -118,8 +131,7 @@ public static class SimpleMedia
         // まだ素材のないプロジェクト (タイトルだけはあってもよい) に最初の動画を入れるときは、
         // 画像サイズとフレームレートを動画に合わせる (詳細編集と同じ)
         var project = editor.Project;
-        bool adopt = firstVideo is { Width: > 0, FrameRate: > 0 } && editor.CanEdit
-                     && !(editor.Board?.Clips.Any(c => c.UsesFile) ?? false) && project.Scenes.Skip(1).All(s => s.Objects.Count == 0);
+        bool adopt = adoptSettings && firstVideo is { Width: > 0, FrameRate: > 0 } && CanAdopt(editor);
         editor.AddClips(clips, index, prepare: adopt ? p =>
         {
             p.Settings.Width = firstVideo!.Width; p.Settings.Height = firstVideo.Height;

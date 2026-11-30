@@ -56,6 +56,7 @@ public sealed class MainWindow : Window, IShell
         EditorCommands.RegisterCommands();
         Icon = AppIcon.Get();
         Width = 1360; Height = 860; MinWidth = 640; MinHeight = 360;
+        RestoreWindowPlacement();
         _themeButton = new IconButton("ThemeAuto", "テーマの切替", CycleTheme);
 
         var root = new DockPanel();
@@ -103,7 +104,7 @@ public sealed class MainWindow : Window, IShell
         {
             Advanced.OnShellOpened();
             AttachDropTarget(this);
-            if (Svc.Performance.Enabled) EditorCommands.ShowPerformanceWindow();
+            if (Svc.Performance.Enabled && Svc.Settings.PerformanceWindowOpen) EditorCommands.ShowPerformanceWindow();
         };
     }
 
@@ -250,7 +251,13 @@ public sealed class MainWindow : Window, IShell
         {
             recent.Items.Clear();
             foreach (var path in Svc.Settings.RecentFiles.Where(File.Exists))
-                recent.Items.Add(Menus.Item(Path.GetFileName(path), null, async () => { if (await EditorCommands.ConfirmDiscardAsync()) await EditorCommands.OpenPathAsync(path); }, verbatim: true));
+            {
+                // 同じ名前のプロジェクトを見分けられるよう、フォルダも出す (長いときは後ろだけ)。全体はヒントに出す
+                var item = Menus.Item($"{Path.GetFileName(path)}    {ShortFolder(Path.GetDirectoryName(path))}", null,
+                    async () => { if (await EditorCommands.ConfirmDiscardAsync()) await EditorCommands.OpenPathAsync(path); }, verbatim: true);
+                ToolTip.SetTip(item, L.Verbatim(path));
+                recent.Items.Add(item);
+            }
             if (recent.Items.Count == 0) recent.Items.Add(new MenuItem { Header = "(なし)", IsEnabled = false });
         };
 
@@ -375,12 +382,52 @@ public sealed class MainWindow : Window, IShell
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_closingConfirmed || !_session.IsDirty) return;
+        if (_closingConfirmed || !_session.IsDirty) { SaveWindowPlacement(); return; }
         e.Cancel = true;
         if (await EditorCommands.ConfirmDiscardAsync())
         {
             _closingConfirmed = true;
             Close();
         }
+    }
+
+    /// <summary>メニューに出すフォルダ: ホームは ~ にし、長ければ後ろの 2 階層だけにする。</summary>
+    private static string ShortFolder(string? dir)
+    {
+        if (string.IsNullOrEmpty(dir)) return "";
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (home.Length > 0 && dir.StartsWith(home, StringComparison.Ordinal)) dir = "~" + dir[home.Length..];
+        var parts = dir.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length > 3 ? "…" + Path.DirectorySeparatorChar + string.Join(Path.DirectorySeparatorChar, parts[^2..]) : dir;
+    }
+
+    /// <summary>前回終了したときの大きさ・位置・最大化に戻す。位置は、今つながっている画面の中にあるときだけ使う。</summary>
+    private void RestoreWindowPlacement()
+    {
+        var s = Svc.Settings;
+        if (s.WindowWidth >= MinWidth && s.WindowHeight >= MinHeight) { Width = s.WindowWidth; Height = s.WindowHeight; }
+        if (s.WindowX is { } x && s.WindowY is { } y)
+        {
+            var pos = new PixelPoint(x, y);
+            if (Screens.All.Any(sc => sc.WorkingArea.Contains(pos + new PixelPoint(40, 40))))
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Position = pos;
+            }
+        }
+        if (s.WindowMaximized) WindowState = WindowState.Maximized;
+    }
+
+    /// <summary>終了するときの大きさ・位置・最大化を覚える (最大化中は、元に戻したときの大きさは変えない)。</summary>
+    private void SaveWindowPlacement()
+    {
+        var s = Svc.Settings;
+        s.WindowMaximized = WindowState == WindowState.Maximized;
+        if (WindowState == WindowState.Normal)
+        {
+            s.WindowWidth = Math.Round(Width); s.WindowHeight = Math.Round(Height);
+            s.WindowX = Position.X; s.WindowY = Position.Y;
+        }
+        s.Save();
     }
 }

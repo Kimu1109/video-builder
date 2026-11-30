@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using VideoBuilder.App.Controls;
 using VideoBuilder.App.Services;
+using VideoBuilder.App.Views;
 using VideoBuilder.Core;
 using VideoBuilder.Editing;
 
@@ -150,6 +151,10 @@ public sealed class TimelineView : UserControl
         menu.Items.Add(Menus.Sub("テンプレートから追加", "Template", templateItems));
         menu.Items.Add(Menus.Sep());
         menu.Items.Add(Menus.Item("貼り付け", "Paste", () => _session.Paste(hit.Layer, hit.Frame), Shortcuts.First("edit.paste"), _session.HasClipboard));
+        menu.Items.Add(Menus.Item("挿入して貼り付け (後ろをずらす)", null, () =>
+        {
+            if (!_session.PasteInsert(hit.Layer, hit.Frame)) _ = EditorCommands.ShowErrorAsync("後ろのオブジェクトをずらすと、ほかのオブジェクトに重なるため挿入できません。");
+        }, null, _session.HasClipboard));
         var scene = _session.Scene;
         menu.Items.Add(Menus.Sub("範囲設定", "Crop", new object[]
         {
@@ -178,11 +183,14 @@ public sealed class TimelineView : UserControl
         menu.Items.Add(Menus.Item("キーフレームを追加", "AddDiamond", () => { _session.Select(o.Id); _session.AddKeyFrameToSelected(hit.Frame); }, null, inside && !o.KeyFrames.Contains(hit.Frame)));
         if (hit.Part == ObjectPart.KeyFrame)
             menu.Items.Add(Menus.Item("キーフレームを削除", "Remove", () => _session.RemoveKeyFrame(o, hit.KeyIndex)));
-        menu.Items.Add(Menus.Item("分割", "Split", () => _session.SplitSelectedAt(hit.Frame), null, inside));
+        menu.Items.Add(Menus.Item("分割", "Split", () => _session.SplitSelectedAt(hit.Frame), Shortcuts.First("edit.split"), inside));
         menu.Items.Add(Menus.Sep());
         menu.Items.Add(Menus.Item("切り取り", "Cut", _session.CutSelected, Shortcuts.First("edit.cut")));
         menu.Items.Add(Menus.Item("コピー", "Copy", _session.CopySelected, Shortcuts.First("edit.copy")));
+        menu.Items.Add(Menus.Item("貼り付け", "Paste", () => _session.Paste(hit.Layer, o.End + 1), Shortcuts.First("edit.paste"), _session.HasClipboard));
+        menu.Items.Add(Menus.Item("複製", "Copy", _session.DuplicateSelected, Shortcuts.First("edit.duplicate")));
         menu.Items.Add(Menus.Item("削除", "Delete", _session.DeleteSelected, Shortcuts.First("edit.delete")));
+        menu.Items.Add(Menus.Item("削除して詰める", null, _session.DeleteSelectedAndClose, Shortcuts.First("edit.rippleDelete")));
         menu.Items.Add(Menus.Item("テンプレートとして保存...", "Template", () => _ = EditorCommands.SaveTemplateAsync()));
         if (_session.TemplateOf(o) is { } src)
         {
@@ -228,6 +236,29 @@ public sealed class TimelineView : UserControl
         var info = _session.Scene.GetLayer(layer);
         menu.Items.Add(Menus.Item("レイヤーを表示", "Visibility", () => _session.SetLayerVisible(layer, !info.Visible), isChecked: info.Visible));
         menu.Items.Add(Menus.Item("レイヤーをロック", "Lock", () => _session.SetLayerLocked(layer, !info.Locked), isChecked: info.Locked));
+        menu.Items.Add(Menus.Sep());
+        menu.Items.Add(Menus.Item("名前を変更...", null, async () =>
+        {
+            if (EditorCommands.Main is not { } main) return;
+            var name = await PromptDialog.Show(main, "レイヤーの名前", "名前", string.IsNullOrEmpty(info.Name) ? L.T($"レイヤー {layer + 1}") : info.Name);
+            if (name != null) _session.RenameLayer(layer, name);
+        }));
+        if (!string.IsNullOrEmpty(info.Name))
+            menu.Items.Add(Menus.Item("名前を元に戻す", null, () => _session.RenameLayer(layer, "")));
+        menu.Items.Add(Menus.Item("ここにレイヤーを挿入", "AddBox", () =>
+        {
+            if (!_session.InsertLayer(layer)) _ = EditorCommands.ShowErrorAsync("いちばん下のレイヤーにオブジェクトがあるため、レイヤーを挿入できません。");
+        }));
+        menu.Items.Add(Menus.Item("このレイヤーを削除", "Delete", async () =>
+        {
+            int count = _session.Scene.Objects.Count(o => o.Layer == layer);
+            if (count > 0 && EditorCommands.Main is { } main)
+            {
+                var r = await MessageDialog.Show(main, "レイヤーの削除", $"このレイヤーの {count} 個のオブジェクトも削除されます。削除しますか?", ("キャンセル", false), ("削除", true));
+                if (r != "削除") return;
+            }
+            _session.DeleteLayer(layer);
+        }));
         menu.Items.Add(Menus.Sep());
         menu.Items.Add(Menus.Item("すべてのレイヤーを表示", null, () => _session.Edit("すべてのレイヤーを表示", () =>
         {

@@ -5,8 +5,29 @@ namespace VideoBuilder.App.Services;
 
 public static class MediaImport
 {
-    /// <summary>ファイルをタイムラインに追加する。追加できなければ理由を返す。</summary>
-    public static string? AddFile(string path, int layer, int frame)
+    /// <summary>
+    /// 詳細編集で paths を読み込むと、最初の動画にプロジェクトの画像サイズ・フレームレートが合わせられるなら、その動画。
+    /// 合わせられるのは、オブジェクトのないプロジェクトに、最初に動画を置くときだけ (AddFile と同じ条件)。
+    /// </summary>
+    public static (string Path, MediaInfo Info)? VideoToAdopt(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0 || !Svc.Session.Project.Scenes.All(s => s.Objects.Count == 0)) return null;
+        return ProbeVideo(paths[0]);
+    }
+
+    /// <summary>path が映像のある動画なら、その情報。</summary>
+    public static (string Path, MediaInfo Info)? ProbeVideo(string path)
+    {
+        if (ObjectFactory.DefinitionForFile(path) != EffectRegistry.Video || !FFmpegLoader.EnsureLoaded()) return null;
+        var info = MediaInfo.Probe(path);
+        return info is { HasVideo: true, Width: > 0, FrameRate: > 0 } ? (path, info) : null;
+    }
+
+    /// <summary>
+    /// ファイルをタイムラインに追加する。追加できなければ理由を返す。
+    /// adoptSettings が false なら、最初の動画でもプロジェクトの画像サイズ・フレームレートを変えない。
+    /// </summary>
+    public static string? AddFile(string path, int layer, int frame, bool adoptSettings = true)
     {
         if (path.EndsWith(TemplatePackage.Extension, StringComparison.OrdinalIgnoreCase)) return TemplateService.InsertFile(path, layer, frame);
         var session = Svc.Session;
@@ -32,7 +53,7 @@ public static class MediaImport
         if (defId == EffectRegistry.Audio && !info.HasAudio) return $"音声が含まれていません: {L.Name(Path.GetFileName(path))}";
 
         // 最初の動画を読み込むときは、プロジェクトの画像サイズとフレームレートを動画に合わせる (AviUtl と同じ)
-        bool adopt = defId == EffectRegistry.Video && project.Scenes.All(s => s.Objects.Count == 0) && info.Width > 0 && info.FrameRate > 0;
+        bool adopt = adoptSettings && defId == EffectRegistry.Video && project.Scenes.All(s => s.Objects.Count == 0) && info.Width > 0 && info.FrameRate > 0;
         string? error = null;
         session.Edit("ファイルの追加", () =>
         {

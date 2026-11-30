@@ -109,13 +109,17 @@ public partial class App : Application
     private static void ApplyOverrides(string[] args)
     {
         var s = Svc.Settings;
-        if (args.Contains("--docked")) s.WindowMode = WindowMode.Docked;
-        if (args.Contains("--separate")) s.WindowMode = WindowMode.Separate;
-        if (args.Contains("--gpu")) s.RenderBackend = RenderBackend.Gpu;
-        if (args.Contains("--cpu")) s.RenderBackend = RenderBackend.Cpu;
+        if (args.Contains("--docked")) s.OverrideForSession(x => x.WindowMode, (x, v) => x.WindowMode = v, WindowMode.Docked);
+        if (args.Contains("--separate")) s.OverrideForSession(x => x.WindowMode, (x, v) => x.WindowMode = v, WindowMode.Separate);
+        if (args.Contains("--gpu")) s.OverrideForSession(x => x.RenderBackend, (x, v) => x.RenderBackend = v, RenderBackend.Gpu);
+        if (args.Contains("--cpu")) s.OverrideForSession(x => x.RenderBackend, (x, v) => x.RenderBackend = v, RenderBackend.Cpu);
         if (args.Contains("--gpu") || args.Contains("--cpu")) Svc.Preview.ReloadBackend();
         int t = Array.IndexOf(args, "--theme");
-        if (t >= 0 && t + 1 < args.Length && Enum.TryParse<ThemeMode>(args[t + 1], true, out var mode)) { s.Theme = mode; Svc.Theme.Apply(); }
+        if (t >= 0 && t + 1 < args.Length && Enum.TryParse<ThemeMode>(args[t + 1], true, out var mode))
+        {
+            s.OverrideForSession(x => x.Theme, (x, v) => x.Theme = v, mode);
+            Svc.Theme.Apply();
+        }
     }
 
     /// <summary>開いているウィンドウを PNG に保存して終了する (見た目の確認用)。</summary>

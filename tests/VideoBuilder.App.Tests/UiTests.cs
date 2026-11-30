@@ -251,11 +251,12 @@ public class UiTests
             .Where(t => t.Text == caption || t.Text == L.T(caption))   // 英語表示のときは訳した名前
             .Any(t => t.GetVisualAncestors().OfType<Control>().Prepend(t).TakeWhile(c => c is not ObjectSettingsView).All(c => c.IsVisible));
         Assert.True(Shown("角の丸み"));
-        Assert.False(Shown("矢じりの長さ (%)"));
+        // 長い名前は後ろの「(%)」などを外して出す (元の名前はヒント)
+        Assert.False(Shown("矢じりの長さ"));
 
         s.Edit("test", () => s.Scene.Find(o.Id)!.Main.Values["type"] = ((int)ShapeType.Arrow).ToString());
         Pump();
-        Assert.True(Shown("矢じりの長さ (%)"));
+        Assert.True(Shown("矢じりの長さ"));
         Assert.False(Shown("中心角"));
     }
 

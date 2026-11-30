@@ -172,6 +172,9 @@ public sealed class TimelineCanvas : Control
     private static readonly Avalonia.Media.Immutable.ImmutableSolidColorBrush Highlight = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Colors.White, 0.18);
     private static readonly Avalonia.Media.Immutable.ImmutableSolidColorBrush WaveBrush = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Colors.White, 0.45);
     private static readonly IPen KeyLinePen = new Avalonia.Media.Immutable.ImmutablePen(new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Colors.White, 0.7));
+    // 付いているエフェクトの印 (オブジェクトの色の上に、少し暗い地で白い文字)
+    private static readonly Avalonia.Media.Immutable.ImmutableSolidColorBrush FxBack = new(Colors.Black, 0.28);
+    private static readonly Avalonia.Media.Immutable.ImmutableSolidColorBrush FxBrush = new(Colors.White, 0.92);
     private static readonly IPen WavePen = new Avalonia.Media.Immutable.ImmutablePen(WaveBrush);
     private static readonly Geometry Diamond = CreateDiamond();
 
@@ -380,6 +383,17 @@ public sealed class TimelineCanvas : Control
                     }
                     var label = Text(Labels.Object(o), Brushes.White);
                     ctx.DrawText(label, new Point(tx, y + (lh - 1 - label.Height) / 2));
+                    // 付いているエフェクト: 名前の後ろに「fx モザイク, ぼかし」と小さく出す (付いていることが一目で分かるように)
+                    var filters = o.Effects.Where(e => !ReferenceEquals(e, o.Main) && e.Definition.Category is EffectCategory.Filter or EffectCategory.AudioFilter).ToList();
+                    if (filters.Count > 0 && rect.Right - (tx + label.Width) > 30)
+                    {
+                        var names = string.Join(", ", filters.Select(e => L.T(e.Definition.Name)));
+                        var fx = Text("fx " + names, FxBrush, 10);
+                        double fxX = tx + label.Width + 8;
+                        var box = new Rect(fxX - 3, y + (lh - 1 - fx.Height) / 2 - 1, fx.Width + 6, fx.Height + 2);
+                        ctx.FillRectangle(FxBack, box, 3);
+                        ctx.DrawText(fx, new Point(fxX, box.Y + 1));
+                    }
                 }
             }
             // 中間点: 縦線 + ひし形
@@ -840,14 +854,16 @@ public sealed class TimelineCanvas : Control
     /// ファイルをタイムラインに置く。pos (このコントロール内の座標) のレイヤー・フレームから置き始め、
     /// 2 つ目以降は下のレイヤーへ順に置く。pos が null なら現在位置に置く。
     /// </summary>
-    public void DropFiles(IReadOnlyList<string> paths, Point? pos)
+    public async void DropFiles(IReadOnlyList<string> paths, Point? pos)
     {
         var (layer, frame) = pos is { } p ? DropCell(p) : (0, _session.CurrentFrame);
+        var adopt = await EditorCommands.AskAdoptVideoSettingsAsync(MediaImport.VideoToAdopt(paths));
+        if (adopt == null) return;
         var errors = new List<string>();
         foreach (var path in paths)
         {
             if (Directory.Exists(path)) { errors.Add($"フォルダは置けません: {L.Name(Path.GetFileName(path))}"); continue; }
-            var error = MediaImport.AddFile(path, layer, frame);
+            var error = MediaImport.AddFile(path, layer, frame, adopt.Value);
             if (error != null) { errors.Add(error); continue; }
             var added = _session.Primary;
             if (added != null) layer = Math.Min(Scene.LayerCount - 1, added.Layer + (added.GroupId != null ? 2 : 1));
