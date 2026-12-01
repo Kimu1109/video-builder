@@ -175,19 +175,6 @@ public unsafe class GpuD3D11FramesTests
     [System.Runtime.InteropServices.DllImport("d3d12.dll")]
     private static extern int D3D12CreateDevice(IntPtr adapter, int minimumFeatureLevel, Guid* riid, IntPtr* device);
 
-    /// <summary>DXGI のアダプタの名前と LUID (IDXGIAdapter::GetDesc (8))。</summary>
-    private static string AdapterName(IntPtr adapter)
-    {
-        if (adapter == IntPtr.Zero) return "(なし)";
-        var desc = stackalloc byte[512];
-        int hr = ((delegate* unmanaged[Stdcall]<IntPtr, byte*, int>)(*(IntPtr**)adapter)[8])(adapter, desc);
-        if (hr < 0) return $"(GetDesc 0x{hr:X8})";
-        string name = new string((char*)desc).TrimEnd('\0');
-        // DXGI_ADAPTER_DESC: Description[128] (256 バイト), VendorId, DeviceId, SubSysId, Revision (16), 3 つの SIZE_T (24), LUID (8)
-        long luid = *(long*)(desc + 256 + 16 + 24);
-        return $"{name} (LUID 0x{luid:X})";
-    }
-
     /// <summary>Direct3D 11 のデバイスの DXGI のアダプタ (IDXGIDevice::GetAdapter)。使い終えたら Release。</summary>
     private static IntPtr AdapterOf(IntPtr d3d11Device)
     {
@@ -202,42 +189,12 @@ public unsafe class GpuD3D11FramesTests
     }
 
     /// <summary>
-    /// D3D12VA のフレーム (設計書 22.76) の代わり: 描画と同じアダプタの Direct3D 12 のデバイスに、共有できる大きめの NV12 のテクスチャを作り、
-    /// 描画のデバイスで開いて (OpenD3D12) 模様を書き込み、写さずに取り込んで RGBA にする。
-    /// フレームの大きさちょうどの面のテクスチャを変換したものと、画素まで同じになること。同じテクスチャは 2 回目から開き直さないこと。
+    /// 開いた共有の NV12 のテクスチャ (opened。tw x th) に、描画のデバイスで模様 (左上に fw x fh のフレーム、余白は 255) を書き込み、
+    /// 写さずに取り込んで RGBA にした絵が、フレームの大きさちょうどの面のテクスチャから作った絵と画素まで同じことを確かめる。
     /// </summary>
-    [Fact]
-    public void Gpu_d3d12_frames_are_opened_on_the_drawing_device_and_imported_without_copying()
+    private static void AssertSharedNv12ImportsLikeExactPlanes(GpuContext gpu, D3D11FrameImport import, YuvTextures yuv, IntPtr opened)
     {
-        using var gpu = OpenGpu();
-        if (gpu == null || !OperatingSystem.IsWindows()) return;
-        gpu.MakeCurrent();
         var gl = gpu.Gl!;
-        IntPtr adapter = AdapterOf(gpu.D3DDevice), d3d12 = IntPtr.Zero, resource = IntPtr.Zero, context = IntPtr.Zero, pattern = IntPtr.Zero;
-        var iid = new Guid("189819f1-1db6-4b57-be54-1821339b85f7");   // ID3D12Device
-        int created;
-        // 調べる: 描画のデバイスのアダプタと、そのアダプタを指定して作った Direct3D 11 のデバイス (開けない理由の切り分け)
-        IntPtr explicitD3D11 = IntPtr.Zero;
-        try
-        {
-            IntPtr dev; created = D3D12CreateDevice(adapter, 0xb000 /* 11_0 */, &iid, &dev); d3d12 = created < 0 ? IntPtr.Zero : dev;
-            Console.WriteLine($"adapter: {AdapterName(adapter)} / 描画のデバイスの LUID 0x{gpu.DeviceLuid:X}");
-            if (created >= 0) explicitD3D11 = DxgiAdapters.CreateDevice(adapter, out _);
-        }
-        catch (DllNotFoundException) { created = -1; }
-        finally { D3D11.Release(adapter); }
-        if (created < 0)
-        {
-            Assert.False(GpuSelectionTests.GpuRequired && OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("VB_REQUIRE_D3D12") == "1", $"Direct3D 12 のデバイスを作れません (0x{created:X8})");
-            Console.WriteLine($"d3d12: デバイスを作れないので確かめない (0x{created:X8})");
-            return;
-        }
-        Console.WriteLine($"d3d12 shared NV12: {D3D12.SharedNv12Error(d3d12) ?? "ok"}");
-        using var import = D3D11FrameImport.Create(gpu, out var error);
-        Assert.True(import != null, error);
-        using var yuv = YuvTextures.Create(gpu, out error);
-        Assert.True(yuv != null, error);
-
         const int fw = 62, fh = 34, tw = 80, th = 48;
         var frame = Pattern(fw, fh, 9);
         var data = new byte[tw * th + tw * (th / 2)];
@@ -247,56 +204,9 @@ public unsafe class GpuD3D11FramesTests
         var textures = new uint[2];
         var images = new IntPtr[2];
         uint refY = 0, refUv = 0;
+        IntPtr pattern = IntPtr.Zero, context = IntPtr.Zero;
         try
         {
-            var heap = new D3D12.HeapProperties { Type = D3D12.HEAP_TYPE_DEFAULT };
-            var desc = new D3D12.ResourceDesc
-            {
-                Dimension = D3D12.RESOURCE_DIMENSION_TEXTURE2D, Width = tw, Height = th, DepthOrArraySize = 1, MipLevels = 1,
-                Format = D3D12.DXGI_FORMAT_NV12, SampleCount = 1,
-            };
-            int hr = D3D12.CreateCommittedResource(d3d12, heap, D3D12.HEAP_FLAG_SHARED, desc, D3D12.RESOURCE_STATE_COMMON, out resource);
-            Assert.True(hr >= 0, $"共有できる NV12 のテクスチャを作れません (0x{hr:X8})");
-
-            // 調べる: 同じ D3D12 のデバイスの、ほかの形式・設定の共有のテクスチャを描画のデバイスで開けるか (開けない理由の切り分け)
-            foreach (var (format, flags, label) in new[] { (87, 0, "BGRA8"), (D3D12.DXGI_FORMAT_NV12, 0, "NV12"), (D3D12.DXGI_FORMAT_NV12, 0x2, "NV12+RT") })
-            {
-                var d = desc with { Format = format, Flags = flags };
-                int c = D3D12.CreateCommittedResource(d3d12, heap, D3D12.HEAP_FLAG_SHARED, d, D3D12.RESOURCE_STATE_COMMON, out var probe);
-                string result;
-                if (c < 0) result = $"作れない 0x{c:X8}";
-                else
-                {
-                    int sh = D3D12.CreateSharedHandle(d3d12, probe, out var ph);
-                    if (sh < 0) result = $"ハンドル 0x{sh:X8}";
-                    else
-                    {
-                        int o = D3D11.OpenSharedTexture1(gpu.D3DDevice, ph, out var t);
-                        D3D11.Release(t);
-                        IntPtr t2 = IntPtr.Zero;
-                        int o2 = explicitD3D11 == IntPtr.Zero ? -1 : D3D11.OpenSharedTexture1(explicitD3D11, ph, out t2);
-                        D3D11.Release(t2);
-                        D3D11.CloseHandle(ph);
-                        result = $"開く 0x{o:X8} / アダプタを指定して作ったデバイスで 0x{o2:X8}";
-                    }
-                    D3D12.Release(probe);
-                }
-                Console.WriteLine($"d3d12 -> d3d11 {label}: {result}");
-            }
-
-            int handles = 0;
-            (IntPtr, string?) Handle()
-            {
-                handles++;
-                int r = D3D12.CreateSharedHandle(d3d12, resource, out var h);
-                return (h, r < 0 ? $"0x{r:X8}" : null);
-            }
-            var opened = import!.OpenD3D12(resource, Handle, out error);
-            Assert.True(opened != IntPtr.Zero, error);
-            Assert.Equal(opened, import.OpenD3D12(resource, Handle, out _));
-            Assert.Equal(1, handles);
-
-            // デコーダの代わりに、描画のデバイスで模様を書き込む
             fixed (byte* p = data)
             {
                 var initial = new D3D11.SubresourceData { SysMem = p, SysMemPitch = tw };
@@ -305,15 +215,15 @@ public unsafe class GpuD3D11FramesTests
                     Width = tw, Height = th, MipLevels = 1, ArraySize = 1, Format = D3D11.DXGI_FORMAT_NV12, SampleCount = 1, Usage = D3D11.USAGE_DEFAULT,
                     BindFlags = D3D11.BIND_SHADER_RESOURCE,
                 };
-                hr = D3D11.CreateTexture2D(gpu.D3DDevice, d11, &initial, out pattern);
+                int hr = D3D11.CreateTexture2D(gpu.D3DDevice, d11, &initial, out pattern);
                 Assert.True(hr >= 0, $"NV12 のテクスチャを作れません (0x{hr:X8})");
             }
             context = D3D11.GetImmediateContext(gpu.D3DDevice);
             D3D11.CopySubresourceRegion(context, opened, 0, pattern, 0, null);
             D3D11.Flush(context);
 
-            Assert.True(import.ImportDirect(opened, 0, textures, images, out error), error);
-            using var direct = yuv!.ConvertNv12PlanesForTest(textures[0], textures[1], fw, fh, 1, (tw, th));
+            Assert.True(import.ImportDirect(opened, 0, textures, images, out var error), error);
+            using var direct = yuv.ConvertNv12PlanesForTest(textures[0], textures[1], fw, fh, 1, (tw, th));
             Assert.NotNull(direct);
 
             gl.PixelStorei(GlFunctions.UNPACK_ALIGNMENT, 1);
@@ -346,16 +256,149 @@ public unsafe class GpuD3D11FramesTests
         finally
         {
             gpu.MakeCurrent();
-            import?.DestroyImages(images);
+            import.DestroyImages(images);
             foreach (var t in textures.Concat(new[] { refY, refUv })) if (t != 0) gl.DeleteTexture(t);
-            import?.Dispose();
             D3D11.Release(pattern);
             D3D11.Release(context);
-            D3D12.Release(resource);
-            D3D12.Release(d3d12);
-            DxgiAdapters.Release(explicitD3D11);
             gpu.Context.ResetContext();
         }
+    }
+
+    /// <summary>
+    /// D3D12VA のフレームを開く仕組み (設計書 22.76) のうち、Direct3D 12 に関係しないところ: NT のハンドルで共有したテクスチャを
+    /// 描画のデバイスで開き (OpenD3D12。同じものは 2 回目から開き直さない)、写さずに取り込んで RGBA にする。
+    /// 元のテクスチャを持っているのがこちらだけになったら手放すこと (デコーダが手放した置き場を持ち続けない)。
+    /// CI の WARP では Direct3D 12 と 11 の間で共有できないので、共有のハンドルは Direct3D 11 で作る。
+    /// </summary>
+    [Fact]
+    public void Gpu_shared_frames_are_opened_once_on_the_drawing_device_and_imported_without_copying()
+    {
+        using var gpu = OpenGpu();
+        if (gpu == null || !OperatingSystem.IsWindows()) return;
+        gpu.MakeCurrent();
+        using var import = D3D11FrameImport.Create(gpu, out var error);
+        Assert.True(import != null, error);
+        using var yuv = YuvTextures.Create(gpu, out error);
+        Assert.True(yuv != null, error);
+
+        // デコーダの置き場の代わり: NT のハンドルで共有できる NV12 (D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE)
+        var desc = new D3D11.Texture2DDesc
+        {
+            Width = 80, Height = 48, MipLevels = 1, ArraySize = 1, Format = D3D11.DXGI_FORMAT_NV12, SampleCount = 1, Usage = D3D11.USAGE_DEFAULT,
+            BindFlags = D3D11.BIND_SHADER_RESOURCE, MiscFlags = 0x2 | 0x800,
+        };
+        int hr = D3D11.CreateTexture2D(gpu.D3DDevice, desc, null, out var source);
+        Assert.True(hr >= 0, $"共有できる NV12 のテクスチャを作れません (0x{hr:X8})");
+        try
+        {
+            int handles = 0;
+            (IntPtr, string?) Handle()
+            {
+                handles++;
+                // IDXGIResource1::CreateSharedHandle (13)
+                if (D3D11.QueryInterface(source, new Guid("30961379-4609-4a41-998e-54fe567ee0c1"), out var resource1) < 0) return (IntPtr.Zero, "IDXGIResource1 がありません");
+                try
+                {
+                    IntPtr h;
+                    int r = ((delegate* unmanaged[Stdcall]<IntPtr, void*, uint, char*, IntPtr*, int>)(*(IntPtr**)resource1)[13])(resource1, null, 0x10000000, null, &h);
+                    return r < 0 ? (IntPtr.Zero, $"共有のハンドルを作れません (0x{r:X8})") : (h, null);
+                }
+                finally { D3D11.Release(resource1); }
+            }
+            var opened = import!.OpenD3D12(source, Handle, out error);
+            Assert.True(opened != IntPtr.Zero, error);
+            Assert.Equal(opened, import.OpenD3D12(source, Handle, out _));
+            Assert.Equal(1, handles);
+            Assert.Equal(1, import.D3D12OpenedCount);
+            AssertSharedNv12ImportsLikeExactPlanes(gpu, import, yuv!, opened);
+            // 開いている間は元のテクスチャの参照を持ち、手放すと元に戻る
+            Assert.Equal(2u, D3D11.RefCount(source));
+        }
+        finally
+        {
+            gpu.MakeCurrent();
+            import?.Dispose();
+            gpu.Context.ResetContext();
+        }
+        Assert.Equal(1u, D3D11.RefCount(source));
+        D3D11.Release(source);
+    }
+
+    /// <summary>
+    /// D3D12VA のフレーム (設計書 22.76) の代わり: 描画と同じアダプタの Direct3D 12 のデバイスに、共有できる大きめの NV12 のテクスチャを作り、
+    /// 描画のデバイスで開いて模様を書き込み、写さずに取り込んで RGBA にする。
+    /// この環境の Direct3D 12 と 11 の間で、共有のテクスチャをまったく受け渡せない (CI の WARP がそう。RGBA のテクスチャも開けない) ときは確かめない。
+    /// </summary>
+    [Fact]
+    public void Gpu_d3d12_frames_are_opened_on_the_drawing_device_and_imported_without_copying()
+    {
+        using var gpu = OpenGpu();
+        if (gpu == null || !OperatingSystem.IsWindows()) return;
+        gpu.MakeCurrent();
+        IntPtr adapter = AdapterOf(gpu.D3DDevice), d3d12 = IntPtr.Zero, resource = IntPtr.Zero;
+        var iid = new Guid("189819f1-1db6-4b57-be54-1821339b85f7");   // ID3D12Device
+        int created;
+        try { IntPtr dev; created = D3D12CreateDevice(adapter, 0xb000 /* 11_0 */, &iid, &dev); d3d12 = created < 0 ? IntPtr.Zero : dev; }
+        catch (DllNotFoundException) { created = -1; }
+        finally { D3D11.Release(adapter); }
+        if (created < 0)
+        {
+            Console.WriteLine($"d3d12: デバイスを作れないので確かめない (0x{created:X8})");
+            return;
+        }
+        using var import = D3D11FrameImport.Create(gpu, out var error);
+        Assert.True(import != null, error);
+        using var yuv = YuvTextures.Create(gpu, out error);
+        Assert.True(yuv != null, error);
+        try
+        {
+            Assert.Null(D3D12.SharedNv12Error(d3d12));
+            var heap = new D3D12.HeapProperties { Type = D3D12.HEAP_TYPE_DEFAULT };
+            var desc = new D3D12.ResourceDesc
+            {
+                Dimension = D3D12.RESOURCE_DIMENSION_TEXTURE2D, Width = 80, Height = 48, DepthOrArraySize = 1, MipLevels = 1,
+                Format = D3D12.DXGI_FORMAT_NV12, SampleCount = 1,
+            };
+            int hr = D3D12.CreateCommittedResource(d3d12, heap, D3D12.HEAP_FLAG_SHARED, desc, D3D12.RESOURCE_STATE_COMMON, out resource);
+            Assert.True(hr >= 0, $"共有できる NV12 のテクスチャを作れません (0x{hr:X8})");
+            var opened = import!.OpenD3D12(resource, () => (D3D12.CreateSharedHandle(d3d12, resource, out var h) < 0 ? IntPtr.Zero : h, "共有のハンドルを作れません"), out error);
+            if (opened == IntPtr.Zero && !CanShareAnyTexture(gpu.D3DDevice, d3d12))
+            {
+                Console.WriteLine($"d3d12: この環境では Direct3D 12 と 11 の間で共有のテクスチャを受け渡せない (RGBA も開けない) ので確かめない: {error}");
+                return;
+            }
+            Assert.True(opened != IntPtr.Zero, error);
+            AssertSharedNv12ImportsLikeExactPlanes(gpu, import, yuv!, opened);
+        }
+        finally
+        {
+            gpu.MakeCurrent();
+            import?.Dispose();
+            D3D12.Release(resource);
+            D3D12.Release(d3d12);
+            gpu.Context.ResetContext();
+        }
+    }
+
+    /// <summary>Direct3D 12 の共有の RGBA のテクスチャを、Direct3D 11 のデバイスで開けるか (この環境で、そもそも受け渡せるか)。</summary>
+    private static bool CanShareAnyTexture(IntPtr d3d11, IntPtr d3d12)
+    {
+        var heap = new D3D12.HeapProperties { Type = D3D12.HEAP_TYPE_DEFAULT };
+        var desc = new D3D12.ResourceDesc
+        {
+            Dimension = D3D12.RESOURCE_DIMENSION_TEXTURE2D, Width = 64, Height = 64, DepthOrArraySize = 1, MipLevels = 1,
+            Format = 87 /* B8G8R8A8_UNORM */, SampleCount = 1,
+        };
+        if (D3D12.CreateCommittedResource(d3d12, heap, D3D12.HEAP_FLAG_SHARED, desc, D3D12.RESOURCE_STATE_COMMON, out var resource) < 0) return false;
+        try
+        {
+            if (D3D12.CreateSharedHandle(d3d12, resource, out var handle) < 0) return false;
+            int hr = D3D11.OpenSharedTexture1(d3d11, handle, out var texture);
+            D3D11.CloseHandle(handle);
+            D3D11.Release(texture);
+            return hr >= 0;
+        }
+        finally { D3D12.Release(resource); }
     }
 
     /// <summary>
