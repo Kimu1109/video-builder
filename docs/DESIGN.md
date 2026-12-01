@@ -2757,6 +2757,8 @@ Snapdragon の PC (Adreno の GPU) などの ARM64 の Windows で、エミュ�
 | 動画のデコード | ARM64 の Windows には CUDA (NVDEC) がないので試さない。D3D11VA → D3D12VA (D3D11VA の対応がない形式・ドライバのとき) → DXVA2 の順 (`HardwareDecoding.WindowsOrder`)。D3D12VA も DXGI の番号で、描画と同じ GPU を開く |
 | 動画のエンコード | NVENC・Quick Sync・AMF がないので、Media Foundation のハードウェアエンコーダ (`h264_mf`・`hevc_mf`・`av1_mf`) を候補にした。`hw_encoding=1` で CPU で動く Media Foundation のエンコーダには落とさない。品質の指定はドライバによって違うので、ビットレート (目安の値、上限はその 2 倍のピーク制限付き VBR) で指定し、速度の指定は `compression_level` (速度と品質の釣り合い) にする。B フレームは使わない。x64 の PC でも使えるが、同じ方式を NVENC などで使えるときは一覧に出さない (`WithoutCoveredMediaFoundation`) |
 | FFmpeg | Windows では `--enable-d3d11va --enable-dxva2 --enable-mediafoundation` を必ず付ける (`packaging/ffmpeg/build.sh` の `WINDOWS_FLAGS`)。ARM64 は MSYS2 の CLANGARM64 で作り、NVENC・AMF のヘッダと nasm は入れない |
+| x265 (ARM64) | MSYS2 の x265 は x86_64 以外では `ENABLE_ASSEMBLY=OFF` で作られていて、NEON を使わない C の実装だけになり、H.265 の書き出しがとても遅かった。ARM64 では MSYS2 の x265 を使わず、`build.sh` がソース (x265 4.3) から `ENABLE_ASSEMBLY=ON` で作る (8・10・12 ビットを 1 つの DLL に入れる、MSYS2 と同じ作り方)。x265 は NEON・DotProd・I8MM・SVE などの機能を実行時に調べて (`IsProcessorFeaturePresent`) 使う。x264・libvpx・dav1d の MSYS2 のものは ARM64 でも SIMD 付き |
+| SIMD の確認 | `packaging/ffmpeg/check-simd.sh` で、作った FFmpeg で小さな動画をエンコードし、x264・x265 の「using cpu capabilities」に NEON (arm64)・SSE2 (x64) があること、libvpx が `generic-gnu` (SIMD なし) で作られていないことを確かめる。`package.yml` の linux・windows・macos のすべての job で流す。FFmpeg 自身の SIMD (`HAVE_NEON`・`HAVE_X86ASM`) は、`build.sh` が configure のあとに `config.h` を見て、なければ止める (configure はアセンブラで作れないと黙って切るため) |
 | エミュレーション | x64 版を ARM64 の Windows で動かしているときは (`PlatformInfo.IsEmulatedOnArm64`。.NET の `OSArchitecture` はエミュレーションの中でも本当の CPU を返す)、描画方式の説明に「x64 版をエミュレーションで実行中」と添えて、ARM64 版を勧める |
 | CI | `package.yml` の `windows` の job を、`windows-latest` (x64・UCRT64) と `windows-11-arm` (arm64・CLANGARM64) の 2 つで回す。作った FFmpeg に D3D11VA と `h264_mf` があること、本体・Skia・ANGLE・FFmpeg の DLL がその CPU 向け (PE の Machine が 0xAA64) であることを確かめる。`ci.yml` の `windows-gpu` も `windows-11-arm` で流す (WARP) |
 
@@ -3409,3 +3411,148 @@ CI (`ci.yml` の `windows-gpu`。GPU のない Windows で WARP を使う。FFmp
 #### 揺れの位置
 
 揺れ (トレモロ・オートパンなど) の位置は、ブロックごとの状態ではなくオブジェクトの先頭からの時刻で決める。途中から再生しても揺れの位置がずれない。
+
+### 22.74 Windows: 動画のデコードを描画と同じ Direct3D 11 のデバイスで行う
+
+22.65 では、D3D11VA のデコーダは共有のデバイス (`HardwareDecoding.SharedDevice`) で開き、デコードしたフレームを毎回、描画のデバイスと共有するテクスチャへ写して (`CopySubresourceRegion`)、鍵 (keyed mutex) で受け渡していた。1 フレームごとに、フレーム 1 枚分のコピーと、デバイスをまたぐ待ち合わせがあった。CPU と GPU がメモリを共有する Snapdragon (Adreno) などでは、コピーがそのままメモリの帯域を使う。
+
+GPU で描くときは、D3D11VA のデコーダを描画の GPU コンテキストの Direct3D 11 のデバイスで開き、デコーダの置き場をそのまま描画に取り込む。
+
+| 項目 | 内容 |
+|---|---|
+| デコーダのデバイス | `GpuContext.DecoderDevice` (初めて使うときに作る)。描画のデバイス (ANGLE に渡したもの) を FFmpeg の D3D11VA のデバイスにする (`D3D11DecoderDevice`。`av_hwdevice_ctx_alloc` に `ID3D11Device` を入れて `av_hwdevice_ctx_init`)。`MediaCache` は GPU で描くとき、動画を開くときにこれを渡す (`VideoReader` の `d3d11Device`)。`HardwareDecoding.Open` は D3D11VA をまずこのデバイスで開き、開けなければ共有のデバイスで開く。デコーダの名前は「D3D11VA (描画と同じデバイス)」 |
+| 置き場をシェーダから読む | FFmpeg 7.1 からの `AVD3D11VADeviceContext.BindFlags` に `D3D11_BIND_SHADER_RESOURCE` を入れる。このデバイスから作るフレームの置き場 (テクスチャの配列) すべてに付く (`BIND_DECODER` と一緒に)。ドライバによっては作れないので、デバイスを作る前に小さな置き場 (NV12・P010、2 枚の配列) を作ってみる (`D3D11.DecoderOutputReadableError`)。デコーダの置き場そのものを作れない形式は問わない。作れなければ、これまでどおり共有のデバイスでデコードする |
+| 同じ即時のコンテキスト | デコーダ (デコードのスレッド) と ANGLE (描画のスレッド) が同じ即時のコンテキストを使うので、デバイスを複数のスレッドから使えるようにする (`SetMultithreadProtected`。書き出しのエンコーダ (22.65) と同じ)。FFmpeg の排他 (`lock`) は既定のミューテックス |
+| 取り込み | フレームのデバイスが描画のデバイスで、置き場がシェーダから読めれば (`HardwareFrame.D3D11ShaderReadable`)、置き場の配列の位置 (`EGL_D3D11_TEXTURE_ARRAY_SLICE_ANGLE`) の Y と U・V の面を、そのまま EGL の画像にして読む (`D3D11FrameImport.ImportDirect`)。コピーも鍵もない。デコーダの命令と描画の命令は同じコンテキストで順に実行される |
+| 置き場の余白 | デコーダの置き場はフレームより大きい (16 などの倍数。1080p なら 1088 行)。シェーダに Y の面のうちフレームの部分 (`extent`) を渡す (`Draw` の `texture`)。U・V の面は、フレームの部分の U・V の画素数を、シェーダで分かるテクスチャの大きさ (`textureSize`) で割って読む。ANGLE で Direct3D 11 の NV12 の U・V の面を取り込むと、GL のテクスチャは Y と同じ大きさで、左上に U・V が入っている (WARP で確かめた。U・V の面の大きさを決め打ちすると、U・V を 2 倍の速さで読んでいた)。これまでの経路 (面のテクスチャがフレームと同じ大きさ) では値は変わらない |
+| フレームを持つ間 | 描いたあと、GPU が読み終えるまで (フェンス) フレームを持ち、デコーダに置き場を使い回させない (VAAPI の 22.58 と同じ `_inUse`)。そのためデコーダの置き場は多めにしてある (`extra_hw_frames` 5) |
+| 使えないとき | 取り込めなければ (`YuvTextures.D3D11DirectError`)、このあとは同じデバイスのまま、これまでどおり共有のテクスチャへ写して取り込む。描画のデバイスで開けない・動画の機能 (`D3D11_CREATE_DEVICE_VIDEO_SUPPORT`) がない・置き場を読めないときは、共有のデバイスでデコードする (`GpuContext.DecoderDeviceError`)。環境変数 `VIDEO_BUILDER_D3D11_SAME_DEVICE=0` で使わない |
+| 手放す順 | `GpuContext` を手放すと `DecoderDevice` も手放すが、開いているデコーダは自分の参照を持つ (Direct3D 11 のデバイスも、最後の参照がなくなるまで残る) |
+
+使う GPU コンテキストごとにデバイスが違う (プレビューと書き出しは別) ので、デコーダはそれぞれの `MediaCache` が開いた動画ごとに、そのコンテキストのデバイスで開く。プロキシの作成・サムネイルは、これまでどおり共有のデバイス (またはソフトウェア) でデコードする。
+
+#### 確かめたこと
+
+CI (`windows-gpu`。WARP、FFmpeg なし) で、描画のデバイスに置き場のように大きめ (80 x 48) の NV12 の配列を作り、フレーム (62 x 34) の外に目立つ値を入れて、`ImportDirect` で 2 枚目を取り込んで RGBA にした絵が、フレームの大きさちょうどの面のテクスチャから作った絵と画素まで同じこと (U・V の 2 つの読み方とも。`GpuD3D11FramesTests`)。
+Linux (Mesa) と Windows の両方で、GL だけで、余白に目立つ値を入れた大きめの面のテクスチャ (80 x 48) と、フレームの大きさちょうどの面のテクスチャ (62 x 34・61 x 33) から作った絵が画素まで同じこと (`GpuTransferTests`)。U・V の面のテクスチャが Y と同じ大きさのとき (ANGLE の取り込み方) も確かめる。余白の扱いを外すと、このテストは失敗する。
+
+**実機と、実際の D3D11VA のデコーダでは確かめていない** (WARP には動画のデコーダがない)。実機では、パフォーマンスチェックのデコーダの名前に「描画と同じデバイス」が出ること、GPU 上のまま変換したフレームの数が増えること、`D3D11DirectError` が出ないことを見る。ドライバが置き場の読み取りに対応していない、デコードの途中で失敗するときは、`VIDEO_BUILDER_D3D11_SAME_DEVICE=0` で以前どおりにできる。
+
+### 22.75 Windows on ARM: 書き出しの既定をハードウェアエンコーダ (Media Foundation) にする
+
+Windows on ARM (Snapdragon などの ARM64 の PC) では、書き出しの画面で最初に選ぶ形式を、Media Foundation のハードウェアエンコーダ (`h264_mf`) にする。
+ARM64 の PC は x64 のデスクトップより CPU が弱く、薄いノート PC が多いので、x264 (ソフトウェア) では発熱と電力の制限で書き出しが遅くなりやすい。GPU のエンコーダなら CPU をほとんど使わず、描いた絵を GPU 上のまま渡せる (22.65)。
+
+| 項目 | 内容 |
+|---|---|
+| 既定 (`ExportDefaults`) | 設定の「書き出しで最初に選ぶエンコーダ」(`AppSettings.PreferredVideoEncoder`) が空のとき、ARM64 版を Windows on ARM で動かしていて (`PlatformInfo.IsWindowsArm64`)、`h264_mf` がこの PC で開ければ (`HardwareEncoders.Probe`) それを、そうでなければ x264 を選ぶ。x64 の PC・x64 版をエミュレーションで動かしているときは変わらない |
+| 書き出しの画面 | ハードウェアエンコーダは裏で調べてから並べる (22.63) ので、見つかった時点で、利用者がまだ形式を選び直していなければ既定のものを選ぶ |
+| おすすめの構成 (`SetupAdvisor`) | 測っていちばん速いものが既定と同じなら、設定は空のまま (既定のまま)。違えば名前を入れる。ARM で x264 の方が速ければ `libx264` を入れて、既定 (Media Foundation) に戻されないようにする。以前は x264 を空で表していたので、x264 を選んだことと既定のままを区別できなかった。今の設定と比べるときは、空を既定のエンコーダに読み替える |
+
+確かめたこと: おすすめの構成の決め方 (ARM で Media Foundation が速いとき・x264 が速いとき・x264 からまた Media Foundation に戻るとき・Media Foundation が開けないとき) と、既定の決め方を、テストで確かめる (`SetupAdvisorTests`)。**実機 (Snapdragon X など) で、Media Foundation で書き出せることと速さは確かめていない** (22.51)。
+
+### 22.76 Windows: D3D12VA のフレームも写さずに取り込む
+
+D3D11VA の対応がない形式・ドライバでは、D3D12VA でデコードする (22.51)。以前は、D3D12VA のフレームを毎回メモリへ写して (`av_hwframe_transfer_data`)、CPU で色を変換し、GPU へ送り直していた。ハードウェアでデコードしても、1 フレームごとに GPU → メモリ → GPU の往復があった。
+
+| 項目 | 内容 |
+|---|---|
+| 置き場を共有できるように | 共有の D3D12VA のデバイスを作ったあと、`AVD3D12VADeviceContext.heap_flags` に `D3D12_HEAP_FLAG_SHARED` を入れる (FFmpeg はフレームの置き場を作るときにこれを写す)。ドライバによっては共有できる NV12 のテクスチャを作れず、付けるとデコードできなくなるので、先に小さなものを作って共有のハンドルも取ってみる (`D3D12.SharedNv12Error`)。だめなら付けず、これまでどおりメモリへ写す (`HardwareDecoding.D3D12SharingError`)。環境変数 `VIDEO_BUILDER_D3D12_SHARED=0` で付けない |
+| フレームの種類 | 共有できる置き場の `AV_PIX_FMT_D3D12` のフレームを `HardwareFrameKinds.D3D12` として、メモリへ写さずに持つ (`VideoReader.AcceptHardwareFrames`)。`YuvTextures` は D3D11VA のフレームを取り込めるとき、これも受け取る |
+| 描画のデバイスで開く | 置き場 (`ID3D12Resource`) の共有のハンドル (`CreateSharedHandle`) を、描画の Direct3D 11 のデバイスで開く (`ID3D11Device1::OpenSharedResource1`)。開いたものは置き場ごとに覚えて使い回す (`D3D11FrameImport.OpenD3D12`)。置き場の参照も持ち、デコーダが手放したあとに同じアドレスが別の置き場に使い回されても取り違えないようにする。32 を超えたら、こちらしか持っていない (デコーダを閉じた) ものを手放す |
+| 取り込み | 開いたテクスチャの Y と U・V の面を EGL の画像にして読む (22.74 の `ImportDirect` と同じ。置き場の余白の扱いも同じ) |
+| 待ち合わせ | デコーダのフェンス (`AVD3D12VAFrame.sync_ctx`) は共有していないので、描画のデバイスから GPU の上では待てない。取り込む前に、デコードが終わるのを CPU で待つ (`HardwareFrame.WaitD3D12Decoded`。終わっていればすぐ戻る)。描いたあとは GPU が読み終えるまで (フェンス) フレームを持ち、デコーダに置き場を使い回させない |
+| 使えないとき | 開けない (描画と違う GPU など)・取り込めないときは、D3D12VA の種類を外して、これまでどおりメモリへ写す (`MediaCache.GpuHardwareError`) |
+
+確かめたこと: CI (`windows-gpu`。WARP、FFmpeg なし) の WARP では、Direct3D 12 の共有のテクスチャを Direct3D 11 のデバイスで開けない (NV12 だけでなく RGBA も、アダプタを指定して作った Direct3D 11 のデバイスでも `E_INVALIDARG`。アダプタの LUID は同じ)。そのため CI では次の 2 つに分けて確かめる (`GpuD3D11FramesTests`)。
+- Direct3D 12 に関係しないところ: NT のハンドルで共有した NV12 (Direct3D 11 で作る) を `OpenD3D12` で描画のデバイスで開き (2 回目は開き直さない)、模様を書き込んで写さずに取り込んだ絵が、ちょうどの大きさの面から作った絵と画素まで同じこと。開いている間は元のテクスチャの参照を持ち、手放すと元に戻ること
+- Direct3D 12 から開くところ: 実際に Direct3D 12 の共有の NV12 を開いて同じように確かめる。ただし、その環境で Direct3D 12 と 11 の間で RGBA のテクスチャも受け渡せない (WARP) ときは確かめない
+
+**Direct3D 12 から Direct3D 11 へ開くところは、どこでも確かめられていない** (実機と、実際の D3D12VA のデコーダ (FFmpeg) でも)。開けないときは、D3D12VA の種類を外してメモリへ写す経路に戻るので、表示が壊れることはない。デコーダのフェンスで待つところも、CI では通らない。
+
+### 22.77 CPU の画素の処理を SIMD にする (ARM64 の NEON)
+
+GPU で描けない (WARP・CPU 描画) ときや、GPU 版のないエフェクトでは、画素の処理を CPU でする。`PixelBlend`・`PixelBlur`・`PixelResample` は SIMD (`Vector128`/`Vector256`) で書いてあったが、`PixelOps`・`PixelFx` は 1 画素ずつの計算だった。ARM64 では `Vector256` が速くならないので、`Vector128` (NEON。x64 では SSE) で書く。
+
+| 処理 | 内容 |
+|---|---|
+| カラーマトリクス (`PixelOps.ColorMatrix`、色が混ざる一般の場合) | 色調補正・色相・セピアなど多くの色のエフェクトのもと。4 画素ずつ読み、4 つとも不透明なら、これまでと同じ固定小数点 (1 = 4096) の整数の計算を `Vector128<int>` でまとめて行う。半透明・透明が混ざる組と行の残りは、これまでどおり 1 画素ずつ。チャンネルが混ざらない場合 (明るさ・コントラスト) は表を引くだけなので変えない |
+| アンシャープマスク (`PixelFx.Unsharp`) | シャープ。1 画素の 4 成分を 32 ビットに広げ (掛け算が 16 ビットに収まらない)、4 画素ずつ同じ整数の計算をする。アルファの成分と、アルファが 0 の画素はそのまま |
+| 変えなかったもの | 表を引くもの (`ApplyLut`・`BrightPass`・明るさ/コントラストの表) は、NEON に速い表引き (gather) がないので 1 画素ずつのまま。`Lerp`・`Average` を使うもの (境界ぼかし・インターレース解除・ぼかし系の補間) は、32 ビットの中で 2 成分ずつ計算している (SWAR) ので伸びが小さい。歪み系は 1 画素ごとに読む位置が違う (gather) |
+
+どちらも結果は 1 画素ずつの計算と同じ (内部の `simd` の引数で切り替え、テストで両方を比べる。不透明・半透明・透明が混ざる画像、4 で割り切れない幅、1 を超える係数・負の係数・はみ出す係数、負の強さ)。
+
+測った速さ (1080p の不透明な画像、x64 の 4 コア、Release。行ごとに複数スレッドで処理するので、メモリの帯域も含む): カラーマトリクス 1.5〜1.9 倍、アンシャープマスク 1.7〜1.9 倍。**ARM64 の実機では測っていない** (`PixelOpsTests.Simd_pixel_ops_speed` を Release で流すと出る)。
+
+### 22.78 起動を速くする (Composite の ReadyToRun)
+
+配布物は ReadyToRun (前もって機械語にしておく) で発行している (Linux・Windows)。.NET の Composite の ReadyToRun (`PublishReadyToRunComposite`) は、本体・ライブラリ・.NET (自己完結なので同梱するもの) をまとめて 1 つの機械語にする。アセンブリをまたぐ呼び出しやジェネリックの実体も前もって作られるので、起動時の JIT がさらに減る。
+
+測った起動の時間 (`video-builder --startup-time`。プロセスの開始からウィンドウを出すまで。Linux x64・4 コア、仮想の X サーバー、2 回目以降の 5 回):
+
+| 発行のしかた | 起動 | 大きさ |
+|---|---|---|
+| ReadyToRun なし | 約 1700 ms | 121 MB |
+| ReadyToRun (これまで) | 約 1000 ms (890〜1120) | 144 MB |
+| Composite の ReadyToRun | 約 730 ms (680〜800) | 179 MB |
+
+ランタイムの設定 (`TieredPGO`・`TC_QuickJitForLoops` など) を変えても、差は測り方のばらつきより小さかった。
+
+| 項目 | 内容 |
+|---|---|
+| Linux・Windows | tar.gz・Flatpak・Windows (`publish-all.sh`)・AppImage (`appimage/build.sh`) を Composite にする。配布物は 35 MB ほど大きくなる。プラグイン (VOICEVOX 連携など) は別に読み込むアセンブリなので Composite には入らないが、そのまま読み込める |
+| Windows を Composite にした理由 | .NET の説明では、Composite は Linux の自己完結のアプリ (と、段階的なコンパイルを切るアプリ) に勧められていて、Windows は挙げられていない。CI (`package.yml` の `windows` の job) で、ふつうの ReadyToRun と Composite の両方を発行して 3 回ずつ起動して比べたところ、どちらも起動でき、Composite の方が速かった (下の表) ので、Windows も Composite にした |
+| macOS | ReadyToRun 自体を使っていない (これまでどおり) |
+| CI | `package.yml` の `linux` (仮想の X サーバー)・`windows` の job で、発行したもの (Composite) を 3 回起動し、ウィンドウを出すまで動くことと時間を確かめる。起動できなければ失敗にする |
+
+CI のランナー (GPU なし) で測った起動の時間 (2・3 回目):
+
+| | ふつうの ReadyToRun | Composite |
+|---|---|---|
+| Linux x64 | — | 530〜535 ms |
+| Linux arm64 | — | 536〜543 ms |
+| Windows x64 | 960〜1028 ms | 629〜640 ms |
+| Windows ARM64 | 981〜1100 ms | 557〜559 ms |
+
+**実機 (Snapdragon の PC など) では測っていない**。Windows で Composite を勧められていない理由として考えられる、メモリの使い方 (.NET の部分をほかのプロセスと共有しない) なども、実機では確かめていない。
+
+**ARM64 の実機では測っていない** (Linux の arm64 は CI のランナーの値が出る)。
+
+### 22.79 Windows: 再生のスレッドを省電力 (EcoQoS) で動かさない
+
+Windows は、前面にないアプリのスレッドを省電力 (EcoQoS。低いクロック、速いコアと遅いコアのある CPU では遅いコア) で動かすことがある。書き出しの間はプロセスの省電力を切っていた (22.65) が、再生は対象外だった。再生中にほかのウィンドウ (メモ・ブラウザなど) を使うと、描画・デコード・音声が遅いコアや低いクロックに回され、コマ落ちや音の途切れになりうる。Snapdragon の一部 (8cx など) や Intel の P コア + E コアの PC で起きやすい。
+
+| 対象 | 内容 |
+|---|---|
+| 再生中のプロセス | 再生を始めてから止めるまで、このプロセスの省電力を切る (`WindowsScheduling.NoPowerThrottling`。書き出しと同じ。数を数えるので、書き出しと重なっても最後に戻す)。FFmpeg が自分で作るデコードのスレッドも含む |
+| 音声のスレッド (`AudioOutput`) | スレッドの省電力を切り (`SetThreadInformation(ThreadPowerThrottling)` で EXECUTION_SPEED を自分で決めて、省電力にしない = HighQoS)、MMCSS の "Audio" に登録する (`AvSetMmThreadCharacteristics`。音声の処理を優先して動かす)。スレッドが終わるときに戻す |
+| 描画のスレッド (`PreviewService`) | スレッドの省電力だけ切る。重い処理をするので MMCSS には登録しない。待っている間は電力を使わない |
+| 変えなかったもの | プロキシの作成 (裏の仕事) を省電力で動かすこと: 遅いコア・低いクロックで遅くなり、プロキシを待っている利用者には遅く感じるので、しない |
+
+Windows 以外・古い Windows (関数がない) では何もしない (`WindowsScheduling.PlaybackThread`)。
+
+確かめたこと: CI (`windows-gpu`、x64・ARM64) で、`PlaybackThread` を使ったスレッドの省電力の設定 (`GetThreadInformation`) が「自分で決めて省電力にしない」(ControlMask 1、StateMask 0) になり、Dispose で「Windows に任せる」(0, 0) に戻ること。**実機で、再生中にほかのウィンドウを使ったときのコマ落ち・音の途切れが減るかは確かめていない** (CI のランナーは前面・裏の区別がなく、速いコア・遅いコアもない)。
+
+### 22.80 OpenAL Soft (音声の再生) をどの配布物にも同梱する
+
+音声の再生は OpenAL (Silk.NET.OpenAL) で行うが、OpenAL Soft を同梱していたのは Flatpak だけだった。Windows には OpenAL が入っていないので、**Windows (x64・ARM64) では音が出なかった** (OpenAL を自分で入れた PC を除く)。macOS は OS の古い OpenAL (OpenAL.framework。float の形式 `AL_EXT_FLOAT32` がない) を、Linux の tar.gz・AppImage は利用者が入れた `libopenal1` を使っていた。
+
+| 配布物 | 同梱するもの |
+|---|---|
+| Windows (x64・ARM64) | ソース (OpenAL Soft 1.24.3、Flatpak と同じ) から MSVC で作った `soft_oal.dll` (`packaging/openal/build-windows.ps1`)。Visual C++ の実行時ライブラリを中に入れる (`/MT`)。NuGet の Silk.NET.OpenAL.Soft.Native の `soft_oal.dll` は MSVCP140・VCRUNTIME140 を使うので、それが入っていない PC (入れたばかりの Windows など) では読み込めない。出力は WASAPI |
+| Linux (tar.gz・AppImage) | NuGet の Silk.NET.OpenAL.Soft.Native 1.23.1 の `libopenal.so` (glibc 2.34 以降。出力は PulseAudio (PipeWire の PulseAudio 互換でも)・ALSA・JACK)。`libopenal1` を入れなくてよくなった |
+| Flatpak | これまでどおりマニフェストで作るもの (1.24.3。PipeWire の出力もある)。発行したものに入る NuGet の `libopenal.so` は外す (取り違えないように) |
+| macOS | NuGet の `libopenal.dylib` (使うのは OS の CoreAudio などだけ) |
+
+Silk.NET は OpenAL Soft の名前 (`soft_oal.dll`・`libopenal.so`・`libopenal.dylib`) で探し、なければ OS の OpenAL の名前 (`OpenAL32.dll`・`libopenal.so.1`・OpenAL.framework) で探す。発行したものではアプリのフォルダに置くので、同梱のものを使う (Linux で `libopenal1` が入っていても、同梱のもの)。
+
+#### 確かめ方 (`--report-audio`)
+
+`video-builder --report-audio` は、音声の出力を開いて、開けたか・float で渡せるか・読み込んだ OpenAL のファイルを出力して終わる (`AudioReport`)。CI (`package.yml`) の `linux` (仮想の X サーバー)・`windows` (x64・ARM64) の job で、発行したものをこれで動かし、同梱の OpenAL Soft で音声の出力を開けることを確かめる。ランナーには音の装置がないので、OpenAL Soft の出力しない出力 (`ALSOFT_DRIVERS=null`) を使う。Windows は、`soft_oal.dll` が Visual C++ の実行時ライブラリを使わないこと (DLL の import) も確かめる。
+
+手元 (Linux x64) で、発行したもの (`publish-all.sh linux-x64`) が `libopenal1` があってもなくても同梱の `libopenal.so` を使い、float で渡せることを確かめた。**実機の Windows・macOS で、実際に音が出ることは確かめていない**。
+
+#### ほかに同梱しなくてよいもの (調べた結果)
+
+- Windows: SkiaSharp・HarfBuzzSharp・ANGLE (`av_libglesv2.dll`) は、Visual C++ の実行時ライブラリを使わない (中に入っている)。FFmpeg が使う MSYS2 の DLL は `packaging/ffmpeg/build.sh --bundle` が参照をたどって同梱する。ICU (文字の扱い) は Windows 10 1903 以降の OS のものを使う
+- Linux: SkiaSharp は `libfontconfig.so.1` を、.NET は ICU (`libicu`) を使う。どちらもデスクトップの Linux には入っているので、同梱しない。GPU のドライバと組で動く libva・libdrm・EGL は、利用者の環境のものを使う (これまでどおり)

@@ -79,8 +79,7 @@ release-published ワークフロー (Release の公開で起動)
 - AppImage・tar.gz は **`ubuntu-22.04` / `ubuntu-22.04-arm` のランナー**で作る (対応する最も古い glibc に合わせる)。
   22.04 の `libffmpeg-nvenc-dev` は古いので、NVENC のヘッダは Windows のジョブと同じく `NV_CODEC_HEADERS_COMMIT` を git から入れる。
 - CI に「同梱物が要求する glibc の版」を確かめる手順を足す (`objdump -T *.so* | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1` が 2.35 以下)。
-- **OpenAL Soft を AppImage・tar.gz に同梱する** (LGPL。Flatpak ではもう作っている)。README の「別に `libopenal1` が必要」をなくす。
-  利用者の環境のものを優先したい場合は、同梱のものを `ffmpeg/` と同じく後から探す。
+- **OpenAL Soft を AppImage・tar.gz に同梱する** (LGPL)。→ main の設計書 22.80 で、NuGet の Silk.NET.OpenAL.Soft.Native を同梱するようになった。
 
 ### 4.2 配布物の名前
 
@@ -210,7 +209,7 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
 | 段階 | 内容 | 主なファイル |
 |---|---|---|
 | 1 ✅ | タグから版を入れる (`packaging/version.sh`)・About と `--version` に表示・配布物の名前をそろえる | `Directory.Build.props`・`Services/AppInfo.cs`・`Program.cs`・`package.yml`・`appimage/build.sh` |
-| 2 ✅ | Linux を 22.04 のランナーで作る・glibc の確認 (`packaging/check-glibc.sh`)・OpenAL の同梱 (`packaging/openal/build.sh`) | `package.yml`・`publish-all.sh` |
+| 2 ✅ | Linux を 22.04 のランナーで作る・glibc の確認 (`packaging/check-glibc.sh`)。OpenAL の同梱は main の設計書 22.80 (NuGet の Silk.NET.OpenAL.Soft.Native) を使う | `package.yml`・`publish-all.sh` |
 | 3 ✅ | Release ジョブ (下書き・SHA256SUMS・署名・provenance・ソース) | `package.yml` の `release`・`packaging/release/` |
 | 4 | **最初のリリース `v0.1.0`** (更新の仕組みはまだなし)。README のインストールを Releases に向ける | `README.md` |
 | 5 | アプリ内の更新確認 (通知だけ)・`update.json`・GitHub Pages | `Services/UpdateService.cs` (新規)・環境設定 |
@@ -226,9 +225,11 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
 - 版の決め方は `packaging/version.sh` 1 か所 (`VB_VERSION` → Actions のタグ → 今のコミットのタグ → `0.0.0-dev`)。SemVer の形でなければ、どのジョブも最初に止まる。
   各ジョブは最初に `VB_VERSION` を決めて `GITHUB_ENV` に入れ、発行・名前付け・`--version` の確認がすべて同じ値を使う。
 - Linux のジョブは、発行したアプリを `--version` で起動して、版がタグと合っていることを確かめる (画面は出さない)。
-- OpenAL は実行ファイルの隣に `libopenal.so.1` として置く。Silk.NET は「名前だけで dlopen (= 利用者の環境)」→「実行ファイルの隣」の順に探すので、
-  利用者の環境のものが優先され、なければ同梱のものになる (環境の libopenal を隠して、同梱のもので音声デバイスを開けることを確かめた)。
-  PipeWire・PulseAudio・ALSA は dlopen で読むので、同梱の libopenal が直接読むのは libc・libstdc++ などだけ (`build.sh` が確かめる)。
+- OpenAL は、main で先に入った設計書 22.80 の方法 (Linux・macOS は NuGet の Silk.NET.OpenAL.Soft.Native、Windows は `build-windows.ps1` で作ったもの) を使う。
+  この PR で最初に作った Linux 用のソースからのビルド (`packaging/openal/build.sh`) は、main とのマージで取りやめた。
+  この方法では、利用者の環境に OpenAL があっても同梱の `libopenal.so` が使われる (`--report-audio` で確かめた)。
+  NuGet の `libopenal.so` も 22.04 で動くかは、`check-glibc.sh` が発行したフォルダごと確かめる。
+  release ジョブは、その版 (今は 1.23.1) の openal-soft のソースを `*-linux-third-party-sources.tar` に入れる。
 - 同梱した x264・x265 などが Ubuntu のどのソースパッケージの何版かは、`ffmpeg/build.sh --bundle` が `ffmpeg/licenses/system-packages.txt` に書く。
   release ジョブはそれを tar.gz から読み、`apt-get source` で同じ版のソースを取って `*-linux-third-party-sources.tar` に入れる。
 - Windows・macOS の zip に同梱した MSYS2・Homebrew のライブラリのソースは、まだ Release に入れていない (残り。段階 3 の続き)。

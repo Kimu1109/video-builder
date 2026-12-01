@@ -56,9 +56,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Install codec and audio libraries
-        # file・desktop-file-utils は appimagetool が使う。cmake・libpulse-dev・libasound2-dev・libpipewire-0.3-dev は OpenAL Soft を作るのに使う
-        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libva-dev libdrm-dev patchelf file desktop-file-utils cmake libpulse-dev libasound2-dev libpipewire-0.3-dev
+      - name: Install codec libraries
+        # file・desktop-file-utils は appimagetool が使う。xvfb は発行したアプリを起動して確かめるのに使う
+        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libva-dev libdrm-dev patchelf file desktop-file-utils xvfb
       - name: Install NVENC headers
         # 22.04 の libffmpeg-nvenc-dev は古いので、Windows と同じ版を git から入れる
         run: |
@@ -66,9 +66,6 @@ jobs:
           cd "$RUNNER_TEMP/nv-codec-headers"
           git checkout "$NV_CODEC_HEADERS_COMMIT"
           sudo make install PREFIX=/usr/local
-      - name: Build OpenAL Soft
-        # prefix は appimage/build.sh と同じ場所にして、AppImage を作るときに使い回す
-        run: packaging/openal/build.sh --prefix "artifacts/openal/$RID" --bundle "artifacts/openal-bundle/$RID"
       - name: Build FFmpeg
         # prefix は appimage/build.sh と同じ場所にして、AppImage を作るときに使い回す
         run: packaging/ffmpeg/build.sh --prefix "artifacts/ffmpeg/$RID" --bundle "artifacts/ffmpeg-bundle/$RID"
@@ -85,6 +82,11 @@ jobs:
             if ldd "$f" | grep -q 'not found'; then ldd "$f"; bad=1; fi
           done
           exit $bad
+      - name: Check that the codecs use SIMD
+        # x264・x265・libvpx が NEON (arm64)・SSE (x64) を使うこと (packaging/ffmpeg/check-simd.sh)。同梱したライブラリで動かす
+        run: |
+          LD_LIBRARY_PATH="$PWD/artifacts/ffmpeg-bundle/$RID" \
+            packaging/ffmpeg/check-simd.sh "artifacts/ffmpeg/$RID/bin/ffmpeg" ${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}
       - name: Smoke test with the bundled FFmpeg only
         env:
           VB_REQUIRE_FFMPEG: "1"
@@ -103,6 +105,22 @@ jobs:
           case "$got" in "video-builder $VB_VERSION"|"video-builder $VB_VERSION ("*) ;; *) echo "版が $VB_VERSION ではありません" >&2; exit 1 ;; esac
       - name: Check that it runs on Ubuntu 22.04 (glibc 2.35)
         run: packaging/check-glibc.sh "artifacts/publish/$RID"
+      - name: Check that the published app starts
+        # Composite の ReadyToRun で発行したものが起動できること (仮想の X サーバーの上で、ウィンドウを出すまで)。
+        # 起動にかかった時間も記録する (設計書 22.78。1 回目はファイルの読み込みを含む)
+        run: |
+          for i in 1 2 3; do
+            timeout 120 xvfb-run -a "artifacts/publish/$RID/video-builder" --startup-time | tee -a "$RUNNER_TEMP/startup.txt"
+          done
+          [ "$(grep -c '^startup:' "$RUNNER_TEMP/startup.txt")" -eq 3 ]
+      - name: Check that the published app plays audio with the bundled OpenAL Soft
+        # 同梱の libopenal.so で音声の出力を開けること (設計書 22.80。ランナーには音の装置がないので、出力しない null の出力で)
+        env:
+          ALSOFT_DRIVERS: "null"
+        run: |
+          line="$(timeout 120 xvfb-run -a "artifacts/publish/$RID/video-builder" --report-audio | grep '^audio:')"
+          echo "$line"
+          case "$line" in "audio: available"*"artifacts/publish/$RID/libopenal.so"*) ;; *) echo "同梱の OpenAL Soft で音声の出力を開けません" >&2; exit 1 ;; esac
       - uses: actions/upload-artifact@v4
         with:
           name: video-builder-${{ env.RID }}
@@ -124,7 +142,7 @@ jobs:
           file "$app"
           # 中の実行ファイルと FFmpeg がこの CPU 向けであること
           file artifacts/appimage/video-builder.AppDir/usr/bin/video-builder artifacts/appimage/video-builder.AppDir/usr/bin/ffmpeg/libavcodec.so.63 \
-            artifacts/appimage/video-builder.AppDir/usr/bin/libopenal.so.1 \
+            artifacts/appimage/video-builder.AppDir/usr/bin/libopenal.so \
             | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'aarch64' || 'x86-64' }}" | grep -qx 3
           packaging/check-glibc.sh artifacts/appimage/video-builder.AppDir
           # 名前に版が入っていること
@@ -187,7 +205,8 @@ jobs:
 
   # Windows の x64 と arm64 (Windows on ARM・Snapdragon の PC)。arm64 は GitHub の arm64 ランナーで、エミュレーションなしで作る。
   # arm64 は MSYS2 の CLANGARM64 で作る。NVENC・AMF は ARM64 の Windows にないので入れない
-  # (GPU は D3D11VA・D3D12VA でのデコードと、Media Foundation のエンコーダで使う。packaging/ffmpeg/build.sh)
+  # (GPU は D3D11VA・D3D12VA でのデコードと、Media Foundation のエンコーダで使う。packaging/ffmpeg/build.sh)。
+  # arm64 の x265 は、MSYS2 のものが SIMD なしなので build.sh がソースから作る (そのための cmake・ninja を入れ、MSYS2 の x265 は入れない)
   windows:
     strategy:
       fail-fast: false
@@ -200,7 +219,7 @@ jobs:
           - runner: windows-11-arm
             rid: win-arm64
             msystem: CLANGARM64
-            pacboy: toolchain:p pkgconf:p x264:p x265:p libvpx:p dav1d:p opus:p
+            pacboy: toolchain:p pkgconf:p cmake:p ninja:p x264:p libvpx:p dav1d:p opus:p
     runs-on: ${{ matrix.runner }}
     env:
       RID: ${{ matrix.rid }}
@@ -249,6 +268,9 @@ jobs:
               echo "$encoders" | grep -q " $e " || { echo "$e がありません" >&2; exit 1; }
             done
           fi
+      - name: Check that the codecs use SIMD
+        # x264・x265・libvpx が NEON (arm64)・SSE (x64) を使うこと (packaging/ffmpeg/check-simd.sh)
+        run: packaging/ffmpeg/check-simd.sh "$(cygpath -u "$RUNNER_TEMP")/ffmpeg/bin/ffmpeg.exe" ${{ matrix.rid == 'win-arm64' && 'aarch64' || 'x86_64' }}
       - name: Smoke test with the bundled FFmpeg only
         # MSYS2 の PATH を使わない (同梱したものだけで読み込めることを確かめる)
         shell: pwsh
@@ -257,14 +279,51 @@ jobs:
         run: |
           $env:VIDEO_BUILDER_FFMPEG = (Resolve-Path "artifacts/ffmpeg-bundle/$env:RID").Path
           dotnet test tests/VideoBuilder.Tests --filter "$env:SMOKE_TESTS"
+      - name: Build OpenAL Soft
+        # 音声の再生に使う OpenAL Soft を、Visual C++ の実行時ライブラリを中に入れて作る (設計書 22.80。NuGet のものは実行時ライブラリが要る)
+        shell: pwsh
+        run: packaging/openal/build-windows.ps1 -Arch $(if ($env:RID -eq 'win-arm64') { 'ARM64' } else { 'x64' }) -Out "artifacts/openal-bundle/$env:RID"
       - name: Publish
         run: packaging/publish-all.sh "$RID"
+      - name: Check that OpenAL Soft needs only Windows
+        # 同梱した soft_oal.dll が、Visual C++ の実行時ライブラリ (MSVCP140・VCRUNTIME140) を使わないこと
+        run: |
+          objdump="$(command -v llvm-objdump || command -v objdump)"
+          imports="$("$objdump" -p "artifacts/publish/$RID/soft_oal.dll" | awk '/DLL Name:/ {print $3}' | tr -d '\r')"
+          echo "$imports"
+          if echo "$imports" | grep -qiE '^(msvcp|vcruntime)'; then echo "soft_oal.dll が Visual C++ の実行時ライブラリを使っています" >&2; exit 1; fi
+      - name: Check that the published app plays audio with the bundled OpenAL Soft
+        # 発行したアプリで音声の出力を開けること・同梱の soft_oal.dll を使うこと (設計書 22.80)。
+        # ランナーには音の出力の装置がないので、OpenAL Soft の「出力しない」出力 (null) を使う
+        shell: pwsh
+        env:
+          ALSOFT_DRIVERS: "null"
+        run: |
+          $out = New-TemporaryFile
+          $p = Start-Process "artifacts/publish/$env:RID/video-builder.exe" -ArgumentList '--report-audio' -RedirectStandardOutput $out -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "終わりません" }
+          $line = Get-Content $out | Where-Object { $_ -like 'audio:*' }
+          $line
+          if ($line -notlike 'audio: available*') { throw "音声の出力を開けません" }
+          if ($line -notlike "*$env:RID*soft_oal.dll*") { throw "同梱の soft_oal.dll を使っていません" }
+      - name: Check that the published app starts
+        # Composite の ReadyToRun で発行したものが起動できること (ウィンドウを出すまで)。起動にかかった時間も記録する (設計書 22.78。1 回目はファイルの読み込みを含む)
+        shell: pwsh
+        run: |
+          foreach ($i in 1..3) {
+            $out = New-TemporaryFile
+            $p = Start-Process "artifacts/publish/$env:RID/video-builder.exe" -ArgumentList '--startup-time' -RedirectStandardOutput $out -PassThru
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "起動が終わりません" }
+            $line = Get-Content $out | Where-Object { $_ -like 'startup:*' }
+            if (-not $line) { throw "startup の行がありません (起動できない?)" }
+            $line
+          }
       - name: Check that the app and FFmpeg are built for this CPU
         # PE の Machine: x64 は 8664、ARM64 は aa64 (エミュレーションで動く x64 のものが混ざっていないこと)
         shell: pwsh
         run: |
           $want = if ($env:RID -eq 'win-arm64') { 0xAA64 } else { 0x8664 }
-          foreach ($f in @("video-builder.exe", "libSkiaSharp.dll", "av_libglesv2.dll", "ffmpeg/avcodec-63.dll")) {
+          foreach ($f in @("video-builder.exe", "libSkiaSharp.dll", "av_libglesv2.dll", "soft_oal.dll", "ffmpeg/avcodec-63.dll")) {
             $b = [IO.File]::ReadAllBytes("artifacts/publish/$env:RID/$f")
             $pe = [BitConverter]::ToInt32($b, 0x3C)
             $machine = [BitConverter]::ToUInt16($b, $pe + 4)
@@ -310,6 +369,8 @@ jobs:
         run: |
           bad=$(otool -L artifacts/ffmpeg-bundle/${{ matrix.rid }}/*.dylib | grep -vE ':$|@loader_path/|/usr/lib/|/System/' || true)
           if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
+      - name: Check that the codecs use SIMD
+        run: packaging/ffmpeg/check-simd.sh "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" ${{ matrix.rid == 'osx-arm64' && 'aarch64' || 'x86_64' }}
       - name: Smoke test with the bundled FFmpeg only
         env:
           VB_REQUIRE_FFMPEG: "1"

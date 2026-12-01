@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Threading;
 using Avalonia.Controls;
@@ -532,6 +533,58 @@ public sealed class PromptDialog : DialogBase
     public static async Task<string?> Show(Window owner, string title, string label, string initial = "")
     {
         var d = new PromptDialog(title, label, initial);
+        await d.ShowDialog(owner);
+        return d.Result;
+    }
+}
+
+/// <summary>
+/// 反復移動・ランダム移動の間隔 (片道のフレーム数) を自由に決めるダイアログ。
+/// フレーム数でも秒でも入れられ、1 往復 (周期) の長さも示す。
+/// </summary>
+public sealed class IntervalDialog : DialogBase
+{
+    public const int MaxFrames = 1_000_000;
+    /// <summary>決めた間隔 (フレーム)。キャンセルなら null。</summary>
+    public int? Result { get; private set; }
+
+    public IntervalDialog(int current, double fps) : base("反復の周期", 380)
+    {
+        fps = fps > 0 ? fps : 30;
+        var frames = new NumberBox { Minimum = 1, Maximum = MaxFrames, Decimals = 0, Value = Math.Clamp(current, 1, MaxFrames), Width = 100, HorizontalAlignment = HorizontalAlignment.Left };
+        var seconds = new NumberBox { Minimum = 1 / fps, Maximum = MaxFrames / fps, Decimals = 3, Width = 100, HorizontalAlignment = HorizontalAlignment.Left };
+        var cycle = L.Verbatim("");
+        cycle.Classes.Add("secondary");
+        cycle.TextWrapping = TextWrapping.Wrap;
+        void Show(int f)
+        {
+            frames.Value = f;
+            seconds.Value = f / fps;
+            cycle.Text = L.Format("1 往復 (周期) は {0} フレーム ({1} 秒) です。ランダム移動では、値が変わる間隔になります。",
+                (2L * f).ToString(CultureInfo.InvariantCulture), (2 * f / fps).ToString("0.###", CultureInfo.InvariantCulture));
+        }
+        frames.Committed += v => Show((int)Math.Round(v));
+        seconds.Committed += v => Show(Math.Clamp((int)Math.Round(v * fps), 1, MaxFrames));
+        Show((int)frames.Value);
+
+        Body.Children.Add(new TextBlock { Text = "片道 (始めの値から終わりの値まで) にかける長さ", TextWrapping = TextWrapping.Wrap });
+        Body.Children.Add(Row("フレーム数", frames));
+        Body.Children.Add(Row("秒", seconds));
+        Body.Children.Add(cycle);
+        AddButton("キャンセル", Close);
+        AddButton("OK", () =>
+        {
+            // 入力途中の文字も反映する (秒の欄が後から打たれたなら、秒を優先する)
+            if (seconds.IsFocused) seconds.Commit(); else frames.Commit();
+            Result = Math.Clamp((int)Math.Round(frames.Value), 1, MaxFrames);
+            Close();
+        }, accent: true);
+        Opened += (_, _) => { frames.Focus(); frames.SelectAll(); };
+    }
+
+    public static async Task<int?> Show(Window owner, int current, double fps)
+    {
+        var d = new IntervalDialog(current, fps);
         await d.ShowDialog(owner);
         return d.Result;
     }

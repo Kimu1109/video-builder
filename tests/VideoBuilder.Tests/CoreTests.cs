@@ -51,6 +51,19 @@ public class AnimatedValueTests
         Assert.Equal(0, v.Evaluate(bounds, 20), 6);
         Assert.Equal(5, v.Evaluate(bounds, 25), 6);
     }
+
+    [Fact]
+    public void Repeat_uses_any_interval()
+    {
+        // 一覧にない半端な間隔 (片道 7 フレーム = 周期 14 フレーム) でも往復する
+        var v = new AnimatedValue { Values = new() { 0, 70 }, Mode = MovementMode.Repeat, Interval = 7 };
+        var bounds = new[] { 0, 100 };
+        Assert.Equal(30, v.Evaluate(bounds, 3), 6);
+        Assert.Equal(70, v.Evaluate(bounds, 7), 6);
+        Assert.Equal(40, v.Evaluate(bounds, 10), 6);
+        Assert.Equal(0, v.Evaluate(bounds, 14), 6);
+        Assert.Equal(30, v.Evaluate(bounds, 17), 6);
+    }
 }
 
 public class TimelineObjectTests

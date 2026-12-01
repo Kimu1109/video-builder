@@ -104,6 +104,9 @@ public sealed class MediaCache : IDisposable
     /// <summary>そのうち 10 ビット (P010) のもの (計測・テスト用。設計書 22.62)。</summary>
     public long GpuHardwareFrames10Bit => _yuv?.HardwareConverted10Bit ?? 0;
 
+    /// <summary>そのうち D3D11VA のフレームを、デコーダの置き場から写さずに取り込んだもの (計測・テスト用。設計書 22.74)。</summary>
+    public long GpuD3D11DirectFrames => _yuv?.D3D11DirectFrames ?? 0;
+
     /// <summary>ハードウェアデコードしたフレームを GPU 上のまま使えないとき、その理由。</summary>
     public string? GpuHardwareError => _yuv?.HardwareError;
 
@@ -496,14 +499,16 @@ public sealed class MediaCache : IDisposable
     {
         var e = new VideoEntry { Path = path, Original = original };
         bool hw = AllowHardwareDecoding;
+        // Windows: GPU で描くなら、D3D11VA は描画のデバイスでデコードする (フレームを写さずに取り込める。設計書 22.74)
+        var d3d11 = hw && WantsYuv && OperatingSystem.IsWindows() ? _gpuContext?.DecoderDevice : null;
         // プロキシの区切りは、元の動画と同じ時刻で書いてあるので、時刻をそのまま使って読む
-        try { e.Reader = File.Exists(path) ? new VideoReader(path, absoluteTime: path != original, allowHardware: hw) : null; }
+        try { e.Reader = File.Exists(path) ? new VideoReader(path, absoluteTime: path != original, allowHardware: hw, d3d11) : null; }
         catch { e.Reader = null; }
         if (e.Reader == null && original != path)
         {
             // プロキシが壊れていて開けなければ、元の動画を読む
             e.Path = original;
-            try { e.Reader = File.Exists(original) ? new VideoReader(original, false, allowHardware: hw) : null; }
+            try { e.Reader = File.Exists(original) ? new VideoReader(original, false, allowHardware: hw, d3d11) : null; }
             catch { e.Reader = null; }
         }
         else if (original != path)

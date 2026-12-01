@@ -165,7 +165,7 @@
 | Windows (x64・arm64) | フォルダ (zip でダウンロードされます)。Snapdragon の PC は arm64 版を使ってください |
 | macOS (Apple Silicon・Intel) | フォルダ (zip でダウンロードされます) |
 
-どれも FFmpeg を同梱しています。Linux では別に OpenAL (`libopenal1`) が必要です。
+どれも FFmpeg と、音声の再生に使う OpenAL Soft を同梱しています。
 
 ### 方法 2: ソースからビルドする
 
@@ -175,7 +175,7 @@
 |---|---|
 | [.NET 10 SDK](https://dotnet.microsoft.com/download) | ビルドと実行 |
 | FFmpeg 9 の共有ライブラリ | 動画の読み書き ([作り方](#ffmpeg-9-を用意する)) |
-| OpenAL Soft (`libopenal1`) | 音声の再生 |
+| OpenAL Soft (`libopenal1`)・任意 | 音声の再生 (なければ NuGet の Silk.NET.OpenAL.Soft.Native のものを使う) |
 | EGL / OpenGL ES (`libegl1`)・任意 | GPU 描画 (なければ CPU で描画) |
 
 ```sh
@@ -285,7 +285,7 @@ FFmpeg を標準以外の場所に置いたときは、環境変数 `VIDEO_BUILD
 |---|---|
 | GPU 描画 | GPU があれば GPU で、なければ CPU で描画します (Linux と Windows。macOS は今のところ CPU) |
 | ハードウェアデコード | NVDEC / VAAPI / D3D11VA / D3D12VA / VideoToolbox / V4L2 など。使えなければソフトウェアに戻ります |
-| ハードウェアエンコード | NVENC / Quick Sync / AMF / VAAPI / Media Foundation / V4L2 など。使えるものが出力ダイアログに出ます |
+| ハードウェアエンコード | NVENC / Quick Sync / AMF / VAAPI / Media Foundation / V4L2 など。使えるものが出力ダイアログに出ます。Windows on ARM (Snapdragon などの PC) では、Media Foundation のハードウェアエンコーダを最初から選びます |
 | プロキシ編集 | 4K などの重い動画は、プレビュー用の小さな動画を自動で作って使います |
 
 - **使う GPU を選ぶ**: 内蔵と外付けの両方の GPU がある PC では、環境設定の「使う GPU」で選べます (既定は外付けを優先)。環境変数 `VIDEO_BUILDER_GPU` (GPU の名前の一部) でも指定できます
@@ -356,7 +356,7 @@ dotnet test
 | すべての OS | GitHub Actions の `Package` ワークフロー (手動で実行するか、`v*` のタグを付ける) |
 
 - `appimagetool` が PATH にあれば AppImage まで作り、なければ展開した状態 (AppDir) で止まります
-- AppImage と tar.gz には OpenAL Soft も同梱します (`packaging/openal/build.sh`。cmake・`libpulse-dev`・`libasound2-dev`・`libpipewire-0.3-dev` が要ります)。利用者の環境に `libopenal.so.1` があれば、そちらを使います
+- OpenAL Soft は同梱します。Windows の配布物のものは `packaging/openal/build-windows.ps1` で、Visual C++ の実行時ライブラリを中に入れて作ります (ほかの方法で発行すると NuGet のものになり、実行時ライブラリが入っていない PC では音が出ません)
 - 版はタグから決めます (`packaging/version.sh`。タグがなければ `0.0.0-dev`)。`video-builder --version` で確かめられます
 - リリースの手順は [docs/RELEASE_LINUX.md](docs/RELEASE_LINUX.md) の 10 章にあります
 

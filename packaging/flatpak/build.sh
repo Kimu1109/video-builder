@@ -44,6 +44,9 @@ esac
 # マニフェストは決まった場所 (artifacts/flatpak/publish) から入れるので、そこに写す
 rm -rf "$out/publish"
 cp -a "$root/artifacts/publish/linux-$arch" "$out/publish"
+# OpenAL Soft は、マニフェストでランタイムに合わせて作ったもの (/app/lib/libopenal.so.1。PipeWire の出力もある) を使う。
+# 発行したものに入る NuGet のもの (libopenal.so) と取り違えないように外す (設計書 22.80)
+rm -f "$out/publish/libopenal.so"
 
 # shellcheck disable=SC2086  # FLATPAK_BUILDER_ARGS は空白で区切った引数として渡す
 flatpak-builder --user --install --force-clean --arch="$flatpak_arch" ${FLATPAK_BUILDER_ARGS:-} --repo="$out/repo" --state-dir="$out/.flatpak-builder" \

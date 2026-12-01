@@ -106,7 +106,8 @@ public sealed class SetupDialog : DialogBase
         string? screen = shared is { IsD3D: false } && shared.Renderer.Length > 0 ? shared.Renderer : null;
         return new SetupEnvironment(OperatingSystem.IsLinux(), OperatingSystem.IsWindows(), screen, all,
             GpuFixedByEnvironment: !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VIDEO_BUILDER_GPU")),
-            ScreenGlFixedByEnvironment: !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VIDEO_BUILDER_SCREEN_GL")));
+            ScreenGlFixedByEnvironment: !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VIDEO_BUILDER_SCREEN_GL")),
+            IsWindowsArm64: VideoBuilder.Media.PlatformInfo.IsWindowsArm64);
     }
 
     private void ShowItems()
@@ -152,5 +153,5 @@ public sealed class SetupDialog : DialogBase
     /// <summary>初めて起動したときに出すか (一度出したら出さない。動作確認用の起動では出さない)。</summary>
     internal static bool ShouldSuggestOnStartup(AppSettings s, string[] args) =>
         !s.SetupSuggested && Environment.GetEnvironmentVariable("VIDEO_BUILDER_SETUP_SUGGEST") != "0"
-        && !args.Any(a => a is "--screenshot" or "--startup-time" or "--report-preview" or "--report-setup" or "--no-setup");
+        && !args.Any(a => a is "--screenshot" or "--startup-time" or "--report-preview" or "--report-setup" or "--report-audio" or "--no-setup");
 }

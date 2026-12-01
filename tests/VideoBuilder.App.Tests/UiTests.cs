@@ -241,6 +241,76 @@ public class UiTests
     }
 
     [AvaloniaFact]
+    public void Settings_panel_shows_the_current_value_of_a_moving_param()
+    {
+        var w = Open();
+        var s = Svc.Session;
+        var o = s.AddObject(EffectRegistry.Shape, 0, 0, 100)!;
+        s.CurrentFrame = 5;
+        Pump();
+
+        // 「現在の値」の行 (今表示している中身のもの)
+        var body = w.GetVisualDescendants().OfType<ObjectSettingsView>().Select(v => v.CurrentBody).Single(b => b != null && b.IsEffectivelyVisible)!;
+        string label = L.T("現在の値");
+        StackPanel NowRow(string key)
+        {
+            int index = EffectRegistry.Get(EffectRegistry.StandardDraw).Params.Where(p => p.Kind == ParamKind.Track).ToList().FindIndex(p => p.Key == key);
+            var rows = body.GetVisualDescendants().OfType<StackPanel>()
+                .Where(p => p.Children.Count == 2 && p.Children[0] is TextBlock t && t.Text == label).ToList();
+            int shapeTracks = EffectRegistry.Get(EffectRegistry.Shape).Params.Count(p => p.Kind == ParamKind.Track);
+            return rows[shapeTracks + index];
+        }
+        var row = NowRow("x");
+        Assert.False(row.IsVisible);   // 動かないパラメータには出さない
+
+        s.Edit("test", () =>
+        {
+            var x = s.Scene.Find(o.Id)!.Draw!.Tracks["x"];
+            x.Values = new() { 0, 100 };
+            x.Mode = MovementMode.Repeat;
+            x.Interval = 20;
+        });
+        Pump();
+        Assert.True(row.IsVisible);
+        string Now() => ((TextBlock)row.Children[1]).Text!;
+        Assert.Equal("25.0", Now());
+
+        s.CurrentFrame = 30;   // 20 フレームで 100 に着き、折り返して 10 フレーム戻った所
+        s.NotifyChanged();     // 位置の移動による更新は間引かれるので、すぐ表示し直させる
+        Pump();
+        Assert.Equal("50.0", Now());
+
+        // 周期を自由な値にすると、今の値も変わる
+        s.Edit("test", () => s.Scene.Find(o.Id)!.Draw!.Tracks["x"].Interval = 7);
+        Pump();
+        // 片道 7 フレーム: 28 フレームで 0 に戻り、そこから 2 フレーム進んだ所
+        Assert.Equal("28.6", Now());
+    }
+
+    [AvaloniaFact]
+    public void Interval_dialog_accepts_frames_or_seconds()
+    {
+        Open();
+        var d = new IntervalDialog(10, 30);
+        d.Show();
+        Pump();
+        var boxes = d.GetVisualDescendants().OfType<NumberBox>().ToList();
+        var (frames, seconds) = (boxes[0], boxes[1]);
+        Assert.Equal(10, frames.Value);
+        Assert.Equal(10 / 30.0, seconds.Value, 3);
+
+        // 秒で入れると、フレーム数に直す
+        seconds.Text = "2.5";
+        seconds.Commit();
+        Assert.Equal(75, frames.Value);
+        // 一覧にない半端な値もそのまま使える
+        frames.Text = "37";
+        frames.Commit();
+        Assert.Equal(37 / 30.0, seconds.Value, 3);
+        d.Close();
+    }
+
+    [AvaloniaFact]
     public void Shape_settings_show_only_the_params_of_the_selected_type()
     {
         var w = Open();

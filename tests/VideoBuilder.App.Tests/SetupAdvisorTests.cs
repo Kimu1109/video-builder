@@ -144,6 +144,57 @@ public class SetupAdvisorTests
         Assert.Equal("", s.PreferredVideoEncoder);
     }
 
+    /// <summary>
+    /// Windows on ARM: 設定が空なら Media Foundation のハードウェアエンコーダ (h264_mf) が既定 (設計書 22.75)。
+    /// それがいちばん速ければ変えず (空のまま)、x264 の方が速ければ x264 を名前で入れる (既定に戻されないように)。
+    /// </summary>
+    [Fact]
+    public void On_windows_arm_media_foundation_is_the_default_and_x264_is_saved_by_name_when_faster()
+    {
+        var arm = new SetupEnvironment(false, true, null, All, IsWindowsArm64: true);
+        var gpus = new[] { (Intel, 4.0, 0.5) };
+        const string name = "書き出しの形式 (最初に選ぶもの)";
+
+        var s = new AppSettings();
+        var mfFaster = Find(SetupAdvisor.Recommend(Result(13, gpus, null, ("libx264", "H.264 (x264)", 25), ("h264_mf", "H.264 (Media Foundation)", 90)), s, arm), name);
+        Assert.False(mfFaster.Changes);
+        Assert.Equal("H.264 (Media Foundation)", mfFaster.Current);
+        Assert.Equal("H.264 (Media Foundation)", mfFaster.Recommended);
+
+        var x264Faster = Find(SetupAdvisor.Recommend(Result(13, gpus, null, ("libx264", "H.264 (x264)", 60), ("h264_mf", "H.264 (Media Foundation)", 40)), s, arm), name);
+        Assert.True(x264Faster.Changes);
+        Assert.Equal("H.264 (Media Foundation)", x264Faster.Current);
+        Assert.Equal("H.264 (x264)", x264Faster.Recommended);
+        x264Faster.Apply!(s);
+        Assert.Equal("libx264", s.PreferredVideoEncoder);
+
+        // x264 を選んだあとに Media Foundation の方が速くなれば、既定 (空) に戻す
+        var back = Find(SetupAdvisor.Recommend(Result(13, gpus, null, ("libx264", "H.264 (x264)", 25), ("h264_mf", "H.264 (Media Foundation)", 90)), s, arm), name);
+        Assert.True(back.Changes);
+        back.Apply!(s);
+        Assert.Equal("", s.PreferredVideoEncoder);
+
+        // Media Foundation が使えない (開けない) ARM の PC は、これまでどおり x264 が既定
+        s = new AppSettings();
+        var r = Result(13, gpus, null, ("libx264", "H.264 (x264)", 25));
+        r.Encoders.Add(new EncoderTiming("h264_mf", "H.264 (Media Foundation)", double.NaN, "開けません"));
+        var none = Find(SetupAdvisor.Recommend(r, s, arm), name);
+        Assert.False(none.Changes);
+        Assert.Equal("H.264 (x264)", none.Recommended);
+    }
+
+    [Fact]
+    public void Export_default_is_media_foundation_only_on_windows_arm_when_it_can_be_opened()
+    {
+        Assert.Equal("h264_mf", ExportDefaults.DefaultVideoEncoder(true, e => e == "h264_mf"));
+        Assert.Equal("libx264", ExportDefaults.DefaultVideoEncoder(true, _ => false));
+        Assert.Equal("libx264", ExportDefaults.DefaultVideoEncoder(false, _ => true));
+        // 利用者が選んだものがあれば、そちら
+        Assert.Equal("libx264", ExportDefaults.EffectiveVideoEncoder("libx264", true, _ => true));
+        Assert.Equal("h264_nvenc", ExportDefaults.EffectiveVideoEncoder("h264_nvenc", false, _ => true));
+        Assert.Equal("h264_mf", ExportDefaults.EffectiveVideoEncoder("", true, _ => true));
+    }
+
     [Fact]
     public void Settings_fixed_by_the_environment_or_already_best_are_not_changed()
     {

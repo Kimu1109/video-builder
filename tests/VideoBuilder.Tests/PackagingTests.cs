@@ -59,9 +59,54 @@ public class PackagingTests
         // AppImage と、Flatpak・tar.gz・Windows (publish-all.sh で発行する) のどれも ReadyToRun にして、起動時の JIT を減らす
         var appImage = File.ReadAllText(Path.Combine(Root(), "packaging", "appimage", "build.sh"));
         var publishAll = File.ReadAllText(Path.Combine(Root(), "packaging", "publish-all.sh"));
-        Assert.Contains("-p:PublishReadyToRun=true", appImage);
-        Assert.Matches(@"linux-\*\|win-\*\) r2r=\(-p:PublishReadyToRun=true\)", publishAll);
+        Assert.Contains("-p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true", appImage);
+        // Linux・Windows とも Composite (起動が速い。設計書 22.78)
+        Assert.Matches(@"linux-\*\|win-\*\) r2r=\(-p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true\)", publishAll);
         Assert.Contains("${r2r[@]+\"${r2r[@]}\"}", publishAll);
+    }
+
+    [Fact]
+    public void Windows_arm64_builds_x265_with_simd_instead_of_using_msys2()
+    {
+        // MSYS2 の x265 は x86_64 以外では ENABLE_ASSEMBLY=OFF で作られていて、ARM64 では NEON を使わない (とても遅い)。
+        // build.sh がソースから SIMD 付きで作り、package.yml は MSYS2 の x265 を入れない
+        var workflow = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
+        Assert.Contains("if [ \"$os\" = windows ] && [ \"$carch\" = aarch64 ]; then\n    build_x265", Script.Replace("\r\n", "\n"));
+        Assert.Contains("-DENABLE_ASSEMBLY=ON", Script);
+        Assert.DoesNotContain("-DENABLE_ASSEMBLY=OFF", Script);
+        var arm = Regex.Match(workflow, @"msystem: CLANGARM64\s+pacboy: ([^\n]+)").Groups[1].Value;
+        Assert.NotEmpty(arm);
+        Assert.DoesNotContain("x265", arm);
+        Assert.Contains("cmake:p", arm);
+        Assert.Contains("ninja:p", arm);
+    }
+
+    [Fact]
+    public void Every_package_job_checks_that_the_codecs_use_simd()
+    {
+        // linux・windows・macos のどの job でも、作った FFmpeg のコーデックが SIMD を使うことを確かめる
+        var workflow = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
+        Assert.Equal(3, Regex.Matches(workflow, @"packaging/ffmpeg/check-simd\.sh ").Count);
+        Assert.True(File.Exists(Path.Combine(Root(), "packaging", "ffmpeg", "check-simd.sh")));
+    }
+
+    [Fact]
+    public void Every_package_bundles_openal_soft_and_windows_uses_one_without_the_vc_runtime()
+    {
+        // 音声の再生 (OpenAL Soft) は、どの配布物にも入れる (設計書 22.80)。発行したものに無ければ publish-all.sh が失敗にする
+        var publishAll = File.ReadAllText(Path.Combine(Root(), "packaging", "publish-all.sh"));
+        Assert.Matches(@"win-\*\)\s+need=\([^)]*soft_oal\.dll", publishAll);
+        Assert.Matches(@"osx-\*\)\s+need=\([^)]*libopenal\.dylib", publishAll);
+        Assert.Matches(@"\*\)\s+need=\([^)]*libopenal\.so", publishAll);
+        // Windows は Visual C++ の実行時ライブラリを中に入れて作ったものに置き換える (NuGet のものはそれが要る)
+        var workflow = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
+        Assert.Contains("packaging/openal/build-windows.ps1", workflow);
+        var script = File.ReadAllText(Path.Combine(Root(), "packaging", "openal", "build-windows.ps1"));
+        Assert.Contains("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded", script);
+        // Windows のものは Flatpak と同じ版
+        var version = Regex.Match(script, @"\$Version = '([^']+)'").Groups[1].Value;
+        var sha = Regex.Match(script, @"\$Sha256 = '([^']+)'").Groups[1].Value;
+        Assert.Contains($"openal-soft-{version}.tar.bz2\n        sha256: {sha}", Manifest.Replace("\r\n", "\n"));
     }
 
     [Fact]
@@ -75,17 +120,6 @@ public class PackagingTests
     }
 
     private static string Workflow => File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
-
-    [Fact]
-    public void Flatpak_and_the_openal_build_script_use_the_same_openal_source()
-    {
-        // AppImage・tar.gz に同梱する OpenAL Soft と、Flatpak で作るものを同じにする (docs/RELEASE_LINUX.md の 4.1)
-        var openal = File.ReadAllText(Path.Combine(Root(), "packaging", "openal", "build.sh"));
-        var version = Regex.Match(openal, "OPENAL_VERSION=\"([^\"]+)\"").Groups[1].Value;
-        var sha = Regex.Match(openal, "OPENAL_SHA256=\"([^\"]+)\"").Groups[1].Value;
-        Assert.NotEmpty(version);
-        Assert.Contains($"https://openal-soft.org/openal-releases/openal-soft-{version}.tar.bz2\n        sha256: {sha}", Manifest.Replace("\r\n", "\n"));
-    }
 
     [Fact]
     public void Linux_packages_are_built_on_the_oldest_supported_ubuntu()

@@ -5,12 +5,19 @@
 #   packaging/release/sources.sh <出力する .tar> <linux の tar.gz> [...]
 #
 # 入れるもの:
-#   - FFmpeg・OpenAL Soft: 作るのに使った tarball (packaging/ffmpeg/build.sh・packaging/openal/build.sh と同じ URL と sha256)
+#   - FFmpeg: 作るのに使った tarball (packaging/ffmpeg/build.sh と同じ URL と sha256)
+#   - OpenAL Soft: Linux の配布物には NuGet の Silk.NET.OpenAL.Soft.Native が入るので、その版の openal-soft の tarball
+#     (版は Directory.Packages.props から読む。下の OPENAL_SHA256 にない版になったら、sha256 を足すまで失敗させる)
 #   - x264・x265・libvpx など、Ubuntu のパッケージから同梱したもの: その版のソースパッケージ (apt-get source)。
 #     どのパッケージの何版かは、配布物の ffmpeg/licenses/system-packages.txt (ffmpeg/build.sh --bundle が書く) から読む
 # apt-get source を使うので、deb-src を有効にした、配布物を作ったのと同じ Ubuntu (22.04) で実行する。
 # Flatpak は Flathub と同じくマニフェストの中でソースから作り、ソースの場所はマニフェストに書いてある。
 set -euo pipefail
+
+# openal-soft の tarball の sha256 (版ごと。https://openal-soft.org/openal-releases/)
+declare -A OPENAL_SHA256=(
+  [1.23.1]=796f4b89134c4e57270b7f0d755f0fa3435b90da437b745160a49bd41c845b21
+)
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 out="${1:?出力する .tar を指定してください}"
@@ -32,8 +39,10 @@ fetch() {   # <URL> <sha256>
 echo "ソースを集めます: $out"
 # shellcheck disable=SC2046  # URL と sha256 を 2 つの引数として渡す
 fetch $("$root/packaging/ffmpeg/build.sh" --print-source)
-# shellcheck disable=SC2046
-fetch $("$root/packaging/openal/build.sh" --print-source)
+openal_version="$(grep -oP 'Include="Silk\.NET\.OpenAL\.Soft\.Native" Version="\K[^"]+' "$root/Directory.Packages.props")"
+[ -n "${OPENAL_SHA256[$openal_version]:-}" ] \
+  || { echo "openal-soft $openal_version の sha256 が sources.sh にありません (Silk.NET.OpenAL.Soft.Native の版が変わったら足す)" >&2; exit 1; }
+fetch "https://openal-soft.org/openal-releases/openal-soft-$openal_version.tar.bz2" "${OPENAL_SHA256[$openal_version]}"
 
 # 配布物の中の system-packages.txt (「ソースパッケージ 版 ファイル名」の行)
 for t in "$@"; do
@@ -52,7 +61,7 @@ done
   echo "video-builder の Linux の配布物 (AppImage・tar.gz) に同梱したライブラリのソース"
   echo
   echo "ffmpeg-*.tar.xz        FFmpeg。設定は配布物の ffmpeg/licenses/CONFIGURATION.txt"
-  echo "openal-soft-*.tar.bz2  OpenAL Soft。設定は packaging/openal/build.sh"
+  echo "openal-soft-*.tar.bz2  OpenAL Soft。配布物の libopenal.so は NuGet の Silk.NET.OpenAL.Soft.Native ($openal_version) のもの"
   echo "ubuntu/                Ubuntu 22.04 のパッケージから同梱したライブラリのソースパッケージ (dpkg-source -x で展開)"
   echo
   echo "同梱したファイルとソースパッケージ:"

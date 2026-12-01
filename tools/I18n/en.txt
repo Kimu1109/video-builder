@@ -1734,3 +1734,10 @@ Lua のスクリプトで、位置・回転・透明度などを自由に動か�
 音の高さを周期的に揺らす。 = Wobbles the pitch periodically.
 音を左右に周期的に動かす。 = Moves the sound left and right periodically.
 左右の広がりを変える (モノラルにする・広げる)。左右の入れ替え・位相の反転も。 = Changes the stereo width (mono or wider). Also swaps channels or inverts phase.
+反復の周期 = Repeat period
+片道 (始めの値から終わりの値まで) にかける長さ = Time for one way (from the start value to the end value)
+秒 = Seconds
+1 往復 (周期) は {0} フレーム ({1} 秒) です。ランダム移動では、値が変わる間隔になります。 = One round trip (period) is {0} frames ({1} s). For random movement, this is how often the value changes.
+指定... = Custom...
+現在の値 = Current value
+再生位置のフレームで、このパラメータが取っている値 = The value this parameter takes at the playhead frame

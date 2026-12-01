@@ -87,6 +87,8 @@ public sealed unsafe class AudioOutput : IDisposable
 
     private void Loop(Action<long, float[]> fill)
     {
+        // 音声のスレッドは、省電力で動かさず、MMCSS の "Audio" に登録する (途切れないように。設計書 22.79)
+        using var playback = WindowsScheduling.PlaybackThread("Audio");
         var al = _al!;
         var data = new float[BufferFrames * 2];
         var pcm = UsesFloat ? Array.Empty<short>() : new short[BufferFrames * 2];

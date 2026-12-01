@@ -113,6 +113,12 @@ public sealed class ExportDialog : DialogBase
         _formats.InsertRange(at, found.Select(h => new Format($"MP4 ({h.Codec} + AAC) - ハードウェア ({h.Api})", "mp4", h.Encoder, "aac")));
         _format.ItemsSource = _formats.Select(f => f.Name).ToList();
         int preferred = untouched ? PreferredIndex() : -1;
+        // 設定で選んでいなければ、この PC の既定 (Windows on ARM では Media Foundation のハードウェアエンコーダ。設計書 22.75)
+        if (untouched && preferred < 0 && Svc.Settings.PreferredVideoEncoder.Length == 0)
+        {
+            var fallback = ExportDefaults.DefaultVideoEncoder(VideoBuilder.Media.PlatformInfo.IsWindowsArm64, e => found.Any(h => h.Encoder == e));
+            preferred = _formats.FindIndex(f => !f.Sequence && f.VideoCodec == fallback);
+        }
         _format.SelectedIndex = preferred >= 0 ? preferred : _formats.IndexOf(selected);
         if (preferred >= 0) _initialFormat = preferred;
     }

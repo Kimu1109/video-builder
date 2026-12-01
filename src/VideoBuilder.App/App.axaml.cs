@@ -55,6 +55,16 @@ public partial class App : Application
                     Svc.Settings.SetupSuggested = true;
                     Svc.Settings.Save();
                 }, TimeSpan.FromSeconds(0.5));
+            if (args.Contains("--report-audio"))
+            {
+                // 動作確認用: 音声の出力 (OpenAL) を開いて、開けたか・どの OpenAL のファイルを読み込んだかを出力して終了する (設計書 22.80)
+                main.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    Console.WriteLine("audio: " + Services.AudioReport.Describe());
+                    Svc.Session.History.MarkSaved();
+                    desktop.Shutdown();
+                }, DispatcherPriority.Background);
+            }
             if (args.Contains("--report-setup"))
             {
                 // 動作確認用: おすすめの構成を調べて出力して終了する (設定は変えない。設計書 22.63)

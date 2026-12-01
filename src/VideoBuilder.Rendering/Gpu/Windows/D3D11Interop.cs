@@ -9,7 +9,7 @@ namespace VideoBuilder.Rendering;
 internal static unsafe class D3D11
 {
     public const uint DXGI_FORMAT_R8G8B8A8_UNORM = 28, DXGI_FORMAT_NV12 = 103, DXGI_FORMAT_P010 = 104;
-    public const uint BIND_SHADER_RESOURCE = 0x8, BIND_RENDER_TARGET = 0x20;
+    public const uint BIND_SHADER_RESOURCE = 0x8, BIND_RENDER_TARGET = 0x20, BIND_DECODER = 0x200;
     public const uint MISC_SHARED_KEYEDMUTEX = 0x100;
     public const uint USAGE_DEFAULT = 0, USAGE_STAGING = 3;
     public const uint CPU_ACCESS_READ = 0x20000, CPU_ACCESS_WRITE = 0x10000;
@@ -19,6 +19,7 @@ internal static unsafe class D3D11
     public static readonly Guid IID_IDXGIResource = new("035f3ab4-482e-4e50-b41f-8a7f8bd8960b");
     public static readonly Guid IID_IDXGIKeyedMutex = new("9d8e1289-d7b3-465f-8126-250e349af85d");
     public static readonly Guid IID_ID3D10Multithread = new("9b7e4e00-342c-4106-a19f-4f2704f689f0");
+    public static readonly Guid IID_ID3D11Device1 = new("a04bfb29-08ef-43d6-a49c-a9bdbdcbe686");
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Texture2DDesc
@@ -54,6 +55,34 @@ internal static unsafe class D3D11
     {
         if (unknown != IntPtr.Zero) ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Vtbl(unknown)[2])(unknown);
     }
+
+    /// <summary>参照の数 (AddRef して Release した後の数)。ほかに持っている人がいるかを見るのに使う。</summary>
+    public static uint RefCount(IntPtr unknown)
+    {
+        AddRef(unknown);
+        return ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Vtbl(unknown)[2])(unknown);
+    }
+
+    /// <summary>
+    /// ID3D11Device1::OpenSharedResource1 (48)。NT のハンドル (Direct3D 12 の CreateSharedHandle など) のテクスチャを、ID3D11Texture2D として開く。
+    /// </summary>
+    public static int OpenSharedTexture1(IntPtr device, IntPtr handle, out IntPtr texture)
+    {
+        texture = IntPtr.Zero;
+        int hr = QueryInterface(device, IID_ID3D11Device1, out var device1);
+        if (hr < 0) return hr;
+        try
+        {
+            IntPtr t;
+            var iid = IID_ID3D11Texture2D;
+            hr = ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, Guid*, IntPtr*, int>)Vtbl(device1)[48])(device1, handle, &iid, &t);
+            if (hr >= 0) texture = t;
+            return hr;
+        }
+        finally { Release(device1); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern int CloseHandle(IntPtr handle);
 
     /// <summary>ID3D11Device::CreateTexture2D (5)。</summary>
     public static int CreateTexture2D(IntPtr device, in Texture2DDesc desc, SubresourceData* initial, out IntPtr texture)
@@ -125,6 +154,31 @@ internal static unsafe class D3D11
 
     /// <summary>IDXGIKeyedMutex::ReleaseSync (9)。</summary>
     public static void ReleaseSync(IntPtr mutex, ulong key) => ((delegate* unmanaged[Stdcall]<IntPtr, ulong, int>)Vtbl(mutex)[9])(mutex, key);
+
+    /// <summary>
+    /// デコーダの置き場 (NV12・P010 のテクスチャの配列) を、シェーダから読めるように作れるか (設計書 22.74)。作れれば null、作れなければ理由。
+    /// 実際に小さな置き場を作ってみる。形式ごとに、デコーダの置き場そのものを作れない (この形式はデコードできない) なら、読めるかは問わない。
+    /// </summary>
+    public static string? DecoderOutputReadableError(IntPtr device)
+    {
+        foreach (var (format, name) in new[] { (DXGI_FORMAT_NV12, "NV12"), (DXGI_FORMAT_P010, "P010") })
+        {
+            if (!TryCreate(BIND_DECODER)) continue;
+            if (!TryCreate(BIND_DECODER | BIND_SHADER_RESOURCE)) return $"デコーダの置き場 ({name}) をシェーダから読めるように作れません";
+
+            bool TryCreate(uint bind)
+            {
+                var desc = new Texture2DDesc
+                {
+                    Width = 64, Height = 64, MipLevels = 1, ArraySize = 2, Format = format, SampleCount = 1, Usage = USAGE_DEFAULT, BindFlags = bind,
+                };
+                if (CreateTexture2D(device, desc, null, out var t) < 0) return false;
+                Release(t);
+                return true;
+            }
+        }
+        return null;
+    }
 
     /// <summary>
     /// デバイスの即時のコンテキストを、複数のスレッドから使えるようにする (ID3D10Multithread::SetMultithreadProtected (5))。
@@ -281,6 +335,100 @@ internal sealed unsafe class D3D11FrameImport : IDisposable
         return slot;
     }
 
+    /// <summary>描画の Direct3D 11 のデバイス (ANGLE のもの)。</summary>
+    public IntPtr Device => _egl.Device;
+
+    /// <summary>
+    /// 描画と同じデバイスでデコードしたフレーム (<see cref="D3D11DecoderDevice"/>。置き場はシェーダから読める) を、写さずに面ごとに取り込む (設計書 22.74)。
+    /// texture の slice 番目 (NV12 か P010) の Y と U・V の面を EGL の画像にして、textures (Y・UV の GL のテクスチャ。0 なら作る) に結び付ける。
+    /// 取り込んだテクスチャの大きさは置き場の大きさ (フレームより大きいことがある)。
+    /// images は GPU が読み終えるまで持ち、<see cref="DestroyImages"/> で消す。デコーダの置き場も、それまで使い回させない (フレームを持っておく)。
+    /// 同じデバイスなので、デコーダの命令と描画の命令は即時のコンテキストで順に実行され、鍵での受け渡しは要らない。
+    /// できなければ false (error に理由。作った画像は消す)。
+    /// </summary>
+    public bool ImportDirect(IntPtr texture, int slice, uint[] textures, IntPtr[] images, out string? error)
+    {
+        error = null;
+        var gl = _gl;
+        for (int i = 0; i < 2; i++)
+        {
+            images[i] = _egl.Import(texture, i, slice);
+            if (images[i] == IntPtr.Zero)
+            {
+                error = $"デコーダの置き場を EGL に取り込めません (面 {i}, 0x{EglApi.GetError():X4})";
+                DestroyImages(images);
+                return false;
+            }
+            if (textures[i] == 0) textures[i] = gl.GenTexture();
+            gl.GetError();
+            gl.BindTexture(GlFunctions.TEXTURE_2D, textures[i]);
+            _egl.BindToTexture(images[i]);
+            // ミップマップがないので、既定の縮小の補間 (NEAREST_MIPMAP_LINEAR) のままだと不完全なテクスチャになる
+            gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MIN_FILTER, GlFunctions.NEAREST);
+            gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MAG_FILTER, GlFunctions.NEAREST);
+            if (gl.GetError() is var e and not 0)
+            {
+                error = $"取り込んだデコーダの置き場をテクスチャにできません (0x{e:X4})";
+                gl.BindTexture(GlFunctions.TEXTURE_2D, 0);
+                DestroyImages(images);
+                return false;
+            }
+        }
+        gl.BindTexture(GlFunctions.TEXTURE_2D, 0);
+        return true;
+    }
+
+    // D3D12VA のフレームのテクスチャ (ID3D12Resource) を、描画のデバイスで開いたもの (設計書 22.76)。元のテクスチャごとに 1 つ。
+    // 元のテクスチャの参照も持ち、デコーダが手放したあとに同じアドレスが別のテクスチャに使い回されないようにする
+    private readonly Dictionary<IntPtr, IntPtr> _d3d12Opened = new();
+
+    /// <summary>開いた D3D12VA のテクスチャの数 (計測・テスト用)。</summary>
+    internal int D3D12OpenedCount => _d3d12Opened.Count;
+
+    /// <summary>
+    /// D3D12VA のフレームのテクスチャ (共有できるように作られたもの) を、描画の Direct3D 11 のデバイスで開く (同じテクスチャは 2 回目から使い回す)。
+    /// 返すテクスチャは、このオブジェクトが持つ (呼び出し側は手放さない)。開けなければ IntPtr.Zero (error に理由)。
+    /// </summary>
+    public IntPtr OpenD3D12(IntPtr source, Func<(IntPtr Handle, string? Error)> createHandle, out string? error)
+    {
+        error = null;
+        if (_d3d12Opened.TryGetValue(source, out var known)) return known;
+        // デコーダを閉じて、こちらしか持っていないものは手放す (メモリを空ける)
+        if (_d3d12Opened.Count >= 32) SweepD3D12();
+        var (handle, handleError) = createHandle();
+        if (handle == IntPtr.Zero) { error = handleError; return IntPtr.Zero; }
+        int hr;
+        IntPtr opened;
+        try { hr = D3D11.OpenSharedTexture1(_egl.Device, handle, out opened); }
+        finally { D3D11.CloseHandle(handle); }
+        if (hr < 0) { error = $"Direct3D 12 のテクスチャを描画のデバイスで開けません (デコードと描画の GPU が違う? 0x{hr:X8})"; return IntPtr.Zero; }
+        D3D11.AddRef(source);
+        _d3d12Opened[source] = opened;
+        return opened;
+    }
+
+    /// <summary>元のテクスチャを、こちら (参照 1 つ) しか持っていないものを手放す。</summary>
+    private void SweepD3D12(bool all = false)
+    {
+        foreach (var (source, opened) in _d3d12Opened.ToList())
+        {
+            if (!all && D3D11.RefCount(source) > 1) continue;
+            D3D11.Release(opened);
+            D3D11.Release(source);
+            _d3d12Opened.Remove(source);
+        }
+    }
+
+    /// <summary><see cref="ImportDirect"/> で作った画像を消す。</summary>
+    public void DestroyImages(IntPtr[] images)
+    {
+        for (int i = 0; i < images.Length; i++)
+        {
+            _egl.Destroy(images[i]);
+            images[i] = IntPtr.Zero;
+        }
+    }
+
     /// <summary>描き終えた。GPU に命令を渡し、鍵 0 でデコーダ側に返す。</summary>
     public void Done(Slot slot)
     {
@@ -372,5 +520,9 @@ internal sealed unsafe class D3D11FrameImport : IDisposable
     }
 
     /// <summary>描画のスレッドで、コンテキストを有効にしてから呼ぶ。</summary>
-    public void Dispose() => ClearSlots();
+    public void Dispose()
+    {
+        ClearSlots();
+        SweepD3D12(all: true);
+    }
 }

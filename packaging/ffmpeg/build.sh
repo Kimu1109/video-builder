@@ -22,14 +22,22 @@
 #   macOS        : Xcode のコマンドラインツール、Homebrew の nasm pkgconf x264 x265 libvpx dav1d opus
 #   Windows      : MSYS2 の UCRT64 環境で、mingw-w64-ucrt-x86_64-{toolchain,nasm,pkgconf,x264,x265,libvpx,dav1d,opus,ffnvcodec-headers,amf-headers}
 #                  と make diffutils curl xz。UCRT64 のシェルから実行する
-#   Windows ARM64: MSYS2 の CLANGARM64 環境で、mingw-w64-clang-aarch64-{toolchain,pkgconf,x264,x265,libvpx,dav1d,opus}
+#   Windows ARM64: MSYS2 の CLANGARM64 環境で、mingw-w64-clang-aarch64-{toolchain,pkgconf,cmake,ninja,x264,libvpx,dav1d,opus}
 #                  と make diffutils curl xz。CLANGARM64 のシェルから、ARM64 の Windows の上で実行する
 #                  (NVENC・AMF・nasm は要らない。GPU は D3D11VA・D3D12VA・Media Foundation で使う)
+#                  x265 は MSYS2 のものを使わず、ここでソースから作る (下の X265_VERSION。cmake・ninja はそのため)
 # NVENC (NVIDIA) のヘッダ (ffnvcodec) と AMF のヘッダは、あれば configure が見つけて有効にする (macOS にはない)。
 set -euo pipefail
 
 FFMPEG_VERSION="9.0.2"
 FFMPEG_SHA256="8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"
+
+# Windows ARM64 だけ、x265 をソースから作る。MSYS2 の x265 は x86_64 以外では ENABLE_ASSEMBLY=OFF で作られていて
+# (mingw-w64-x265 の PKGBUILD)、NEON を使わない C の実装だけになり、H.265 の書き出しがとても遅い。
+# x265 4.x は Windows の ARM64 でも NEON・SVE などの機能を実行時に調べて (IsProcessorFeaturePresent) 使う。
+# MSYS2 と同じく 8・10・12 ビットを 1 つの DLL にまとめる (10 ビットの書き出しに使う)
+X265_VERSION="4.3"
+X265_SHA256="83c53e4c8bbb8f1e33ed59e10a7d621d1d7801ca853910c3eb41f038b8ffb121"
 
 # 配布物 (GPL) に入れて有効にするコーデック。ここを変えたら THIRD_PARTY_NOTICES.md と Flatpak のマニフェストも直す
 CONFIGURE_FLAGS=(
@@ -89,9 +97,49 @@ case "$(uname -s)" in
 esac
 
 cpus() { nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4; }
+# check_sha256 <ファイル> [<sha256>] (省くと FFmpeg のもの)
 check_sha256() {
-  if command -v sha256sum >/dev/null; then echo "$FFMPEG_SHA256  $1" | sha256sum -c -
-  else echo "$FFMPEG_SHA256  $1" | shasum -a 256 -c -; fi
+  local want="${2:-$FFMPEG_SHA256}"
+  if command -v sha256sum >/dev/null; then echo "$want  $1" | sha256sum -c -
+  else echo "$want  $1" | shasum -a 256 -c -; fi
+}
+
+# 作る CPU (x86_64 か aarch64)。ARM64 の Windows の MSYS2 はシェルが x64 のエミュレーションで動き、uname -m が x86_64 を返すので MSYSTEM_CARCH を先に見る
+carch="${MSYSTEM_CARCH:-$(uname -m)}"
+[ "$carch" = arm64 ] && carch=aarch64   # macOS
+
+# x265 を <prefix> に作って入れる (Windows ARM64 だけ。上の X265_VERSION の説明)。
+# 10・12 ビットを静的ライブラリで作り、8 ビットの DLL (libx265-<番号>.dll) に一緒に入れる (MSYS2 の PKGBUILD と同じ作り方)。
+# FFmpeg の configure がこれを見つけるよう、<prefix>/lib/pkgconfig を PKG_CONFIG_PATH の先頭に足す
+build_x265() {
+  local src="$work/x265_$X265_VERSION" tarball="$work/x265_$X265_VERSION.tar.gz" pfx d
+  if [ ! -f "$tarball" ]; then
+    curl -sSfL --retry 3 -o "$tarball" "https://github.com/Multicorewareinc/x265/releases/download/$X265_VERSION/x265_$X265_VERSION.tar.gz"
+  fi
+  check_sha256 "$tarball" "$X265_SHA256"
+  rm -rf "$src" "$work"/x265-build-*
+  tar -C "$work" -xzf "$tarball"
+  # MSYS2 の cmake (Windows のプログラム) には Windows の形のパスで渡す
+  pfx="$prefix"; command -v cygpath >/dev/null && pfx="$(cygpath -m "$prefix")"
+  x265_cmake() {
+    local dir="$1"; shift
+    cmake -S "$src/source" -B "$dir" -G Ninja -Wno-dev -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$pfx" \
+      -DENABLE_CLI=OFF -DENABLE_ASSEMBLY=ON "$@"
+    cmake --build "$dir"
+  }
+  x265_cmake "$work/x265-build-12" -DHIGH_BIT_DEPTH=ON -DMAIN12=ON -DEXPORT_C_API=OFF -DENABLE_SHARED=OFF
+  x265_cmake "$work/x265-build-10" -DHIGH_BIT_DEPTH=ON -DEXPORT_C_API=OFF -DENABLE_SHARED=OFF
+  d="$work/x265-build-8"
+  mkdir -p "$d"
+  cp "$work/x265-build-10/libx265.a" "$d/libx265_main10.a"
+  cp "$work/x265-build-12/libx265.a" "$d/libx265_main12.a"
+  x265_cmake "$d" -DENABLE_SHARED=ON -DCMAKE_DLL_NAME_WITH_SOVERSION=ON \
+    -DEXTRA_LIB='x265_main10.a;x265_main12.a' -DEXTRA_LINK_FLAGS='-L .' -DLINKED_10BIT=ON -DLINKED_12BIT=ON
+  cmake --install "$d"
+  # 静的ライブラリ (8 ビットだけのもの) は入れない: FFmpeg が 10・12 ビットのない方とつながらないように
+  rm -f "$prefix/lib/libx265.a"
+  mkdir -p "$licenses"
+  cp "$src/COPYING" "$licenses/x265-COPYING"
 }
 
 work="${FFMPEG_WORK_DIR:-$(mktemp -d)}"
@@ -107,10 +155,14 @@ if [ ! -f "$licenses/CONFIGURATION.txt" ]; then
   check_sha256 "$tarball"
   rm -rf "$work/ffmpeg-$FFMPEG_VERSION"
   tar -C "$work" -xJf "$tarball"
+  if [ "$os" = windows ] && [ "$carch" = aarch64 ]; then
+    build_x265
+    export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+  fi
   extra=()
   [ "$os" = macos ] && extra=("${MACOS_FLAGS[@]}")
   [ "$os" = windows ] && extra=("${WINDOWS_FLAGS[@]}")
-  [ "$os" = windows ] && [ "${MSYSTEM_CARCH:-$(uname -m)}" = x86_64 ] && extra+=("${WINDOWS_X64_FLAGS[@]}")
+  [ "$os" = windows ] && [ "$carch" = x86_64 ] && extra+=("${WINDOWS_X64_FLAGS[@]}")
   [ "$os" = linux ] && extra=("${LINUX_FLAGS[@]}")
   # MSYS2 の CLANG64・CLANGARM64: コンパイラは clang。何も指定しないと configure は gcc を探し、
   # Windows の PATH にある別の gcc (ランナーの x64 の MinGW など) を使ってしまう。
@@ -125,6 +177,17 @@ if [ ! -f "$licenses/CONFIGURATION.txt" ]; then
       tail -n 60 ffbuild/config.log >&2 || true
       exit 1
     fi
+    # FFmpeg 自身の SIMD (aarch64 は NEON、x86_64 は nasm のアセンブリ) が入ること。
+    # configure はアセンブラで作れないと、警告だけ出して黙って切るので、ここで止める
+    case "$carch" in
+      aarch64) simd=HAVE_NEON ;;
+      x86_64)  simd=HAVE_X86ASM ;;
+      *)       simd="" ;;
+    esac
+    if [ -n "$simd" ] && ! grep -q "^#define $simd 1" config.h; then
+      echo "FFmpeg の SIMD ($simd) が有効になっていません" >&2
+      exit 1
+    fi
     make -j"$(cpus)"
     make install
   )
@@ -134,6 +197,9 @@ if [ ! -f "$licenses/CONFIGURATION.txt" ]; then
   {
     echo "ffmpeg $FFMPEG_VERSION ($os ${MSYSTEM_CARCH:-$(uname -m)}): ${CONFIGURE_FLAGS[*]}${extra[@]+ ${extra[*]}}"
     echo "source: https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz (sha256 $FFMPEG_SHA256)"
+    if [ "$os" = windows ] && [ "$carch" = aarch64 ]; then
+      echo "x265 $X265_VERSION (ENABLE_ASSEMBLY=ON, 8/10/12 bit): https://github.com/Multicorewareinc/x265/releases/download/$X265_VERSION/x265_$X265_VERSION.tar.gz (sha256 $X265_SHA256)"
+    fi
   } > "$licenses/CONFIGURATION.txt"
 else
   echo "FFmpeg はすでに $prefix にあります (作り直すときは消してから実行)"
