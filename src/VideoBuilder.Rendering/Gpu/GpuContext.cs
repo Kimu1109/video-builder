@@ -447,6 +447,44 @@ public sealed unsafe class GpuContext : IDisposable
     internal IntPtr Config => _config;
     internal IntPtr D3DDevice => _d3dDevice;
 
+    // Windows: このコンテキストの Direct3D 11 のデバイスでデコードするためのもの (設計書 22.74)。0: まだ作っていない, 1: ある, -1: 使えない
+    private readonly object _decoderGate = new();
+    private VideoBuilder.Media.D3D11DecoderDevice? _decoderDevice;
+    private int _decoderState;
+
+    /// <summary>描画のデバイスでデコードできないとき、その理由 (計測・表示用)。</summary>
+    public string? DecoderDeviceError { get; private set; }
+
+    /// <summary>
+    /// Windows: このコンテキストの Direct3D 11 のデバイスを、そのまま D3D11VA のデコーダのデバイスにしたもの (設計書 22.74)。
+    /// これで開いた動画のフレームは、写さずにそのまま描画に取り込める (YuvTextures)。使えなければ null (理由は DecoderDeviceError)。
+    /// 初めて使うときに作る。どのスレッドから呼んでもよい。環境変数 VIDEO_BUILDER_D3D11_SAME_DEVICE=0 で使わない。
+    /// </summary>
+    public VideoBuilder.Media.D3D11DecoderDevice? DecoderDevice
+    {
+        get
+        {
+            lock (_decoderGate)
+            {
+                if (_decoderState == 0) _decoderState = CreateDecoderDevice() ? 1 : -1;
+                return _decoderDevice;
+            }
+        }
+    }
+
+    private bool CreateDecoderDevice()
+    {
+        if (!OperatingSystem.IsWindows() || _d3dDevice == IntPtr.Zero) { DecoderDeviceError = "Direct3D 11 のデバイスで開いた GPU コンテキストではありません"; return false; }
+        if (Environment.GetEnvironmentVariable("VIDEO_BUILDER_D3D11_SAME_DEVICE") == "0") { DecoderDeviceError = "VIDEO_BUILDER_D3D11_SAME_DEVICE=0"; return false; }
+        // デコーダの置き場をシェーダから読めるか (読めなければ写すしかないので、これまでどおり共有のデバイスでデコードする)
+        if (D3D11.DecoderOutputReadableError(_d3dDevice) is { } readable) { DecoderDeviceError = readable; return false; }
+        // デコーダのスレッドと描画のスレッド (ANGLE) が、同じ即時のコンテキストを使う
+        if (!D3D11.SetMultithreadProtected(_d3dDevice)) { DecoderDeviceError = "Direct3D 11 のデバイスを複数のスレッドから使えるようにできません"; return false; }
+        _decoderDevice = VideoBuilder.Media.D3D11DecoderDevice.Create(_d3dDevice, D3D11.BIND_SHADER_RESOURCE, out var error);
+        DecoderDeviceError = error;
+        return _decoderDevice != null;
+    }
+
     /// <summary>
     /// Windows: このコンテキストの Direct3D 11 のデバイスがある GPU の LUID (画面の描画と同じ GPU か比べるのに使う)。それ以外は 0。
     /// </summary>
@@ -857,6 +895,13 @@ public sealed unsafe class GpuContext : IDisposable
 
     public void Dispose()
     {
+        // デコーダのデバイスを手放す (開いているデコーダは自分の参照を持っているので、そのまま動く)
+        lock (_decoderGate)
+        {
+            _decoderDevice?.Dispose();
+            _decoderDevice = null;
+            _decoderState = -1;
+        }
         if (_externalMakeCurrent != null)
         {
             _externalMakeCurrent();

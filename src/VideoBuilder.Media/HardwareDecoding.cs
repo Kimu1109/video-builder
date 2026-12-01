@@ -205,8 +205,10 @@ public static unsafe class HardwareDecoding
     /// <summary>
     /// 使えるデバイスを順に試して、ハードウェアのデコーダを開く。開けなければ null (error に理由)。
     /// format は、デコードしたフレームの (GPU 上の) ピクセル形式。name はデバイスの名前 ("VAAPI" など)。
+    /// d3d11 を渡せば、D3D11VA はまずそのデバイス (描画のデバイス。設計書 22.74) で開き、開けなければ共有のデバイスで開く。
     /// </summary>
-    internal static AVCodecContext* Open(AVCodec* codec, AVStream* st, out AVPixelFormat format, out string name, out string? error, int extraFrames = 0)
+    internal static AVCodecContext* Open(AVCodec* codec, AVStream* st, out AVPixelFormat format, out string name, out string? error, int extraFrames = 0,
+        D3D11DecoderDevice? d3d11 = null)
     {
         format = AVPixelFormat.AV_PIX_FMT_NONE; name = ""; error = null;
         var reasons = new List<string>();
@@ -214,37 +216,25 @@ public static unsafe class HardwareDecoding
         {
             var wanted = HardwareFormatFor(codec, type);
             if (wanted == null) { reasons.Add($"{NameOf(type)}: この形式には対応していません"); continue; }
+            AVBufferRef* own = type == AVHWDeviceType.AV_HWDEVICE_TYPE_D3D11VA && d3d11 != null ? d3d11.NewRef() : null;
+            if (own != null)
+            {
+                var ownCtx = TryOpen(codec, st, own, wanted.Value, extraFrames, out var ownError);
+                if (ownCtx != null)
+                {
+                    format = wanted.Value;
+                    name = NameOf(type) + " (描画と同じデバイス)";
+                    return ownCtx;
+                }
+                reasons.Add($"{NameOf(type)} (描画と同じデバイス): {ownError}");
+            }
             var device = SharedDevice(type, out var deviceError);
             if (device == null) { reasons.Add(deviceError ?? NameOf(type)); continue; }
-
-            var ctx = ffmpeg.avcodec_alloc_context3(codec);
-            int level = ffmpeg.av_log_get_level();
-            ffmpeg.av_log_set_level(ffmpeg.AV_LOG_QUIET);
-            try
-            {
-                if (ffmpeg.avcodec_parameters_to_context(ctx, st->codecpar) < 0) { reasons.Add("デコーダの設定に失敗"); continue; }
-                // SharedDevice が返した参照を、そのままデコーダに渡す
-                ctx->hw_device_ctx = device;
-                device = null;
-                ctx->get_format = GetFormatPointer;
-                ctx->opaque = (void*)(nint)(int)wanted.Value;     // GetFormat で読む
-                // GPU がデコードするので、CPU のスレッドは少なくてよい
-                ctx->thread_count = 1;
-                if (extraFrames > 0) ctx->extra_hw_frames = extraFrames;
-                int ret = ffmpeg.avcodec_open2(ctx, codec, null);
-                if (ret < 0) { reasons.Add($"{NameOf(type)}: {FFmpegLoader.ErrorText(ret)}"); continue; }
-                var opened = ctx;
-                ctx = null;
-                format = wanted.Value;
-                name = NameOf(type);
-                return opened;
-            }
-            finally
-            {
-                ffmpeg.av_log_set_level(level);
-                if (ctx != null) ffmpeg.avcodec_free_context(&ctx);
-                if (device != null) ffmpeg.av_buffer_unref(&device);
-            }
+            var ctx = TryOpen(codec, st, device, wanted.Value, extraFrames, out var openError);
+            if (ctx == null) { reasons.Add($"{NameOf(type)}: {openError}"); continue; }
+            format = wanted.Value;
+            name = NameOf(type);
+            return ctx;
         }
         if (TriesV4l2M2m)
         {
@@ -254,6 +244,40 @@ public static unsafe class HardwareDecoding
         }
         error = reasons.Count == 0 ? "使えるデバイスがありません" : string.Join(" / ", reasons);
         return null;
+    }
+
+    /// <summary>
+    /// device (参照を 1 つ。ここで引き取る) でハードウェアのデコーダを開く。開けなければ null (error に理由)。
+    /// </summary>
+    private static AVCodecContext* TryOpen(AVCodec* codec, AVStream* st, AVBufferRef* device, AVPixelFormat wanted, int extraFrames, out string? error)
+    {
+        error = null;
+        var ctx = ffmpeg.avcodec_alloc_context3(codec);
+        int level = ffmpeg.av_log_get_level();
+        ffmpeg.av_log_set_level(ffmpeg.AV_LOG_QUIET);
+        try
+        {
+            if (ffmpeg.avcodec_parameters_to_context(ctx, st->codecpar) < 0) { error = "デコーダの設定に失敗"; return null; }
+            // 渡された参照を、そのままデコーダに渡す
+            ctx->hw_device_ctx = device;
+            device = null;
+            ctx->get_format = GetFormatPointer;
+            ctx->opaque = (void*)(nint)(int)wanted;     // GetFormat で読む
+            // GPU がデコードするので、CPU のスレッドは少なくてよい
+            ctx->thread_count = 1;
+            if (extraFrames > 0) ctx->extra_hw_frames = extraFrames;
+            int ret = ffmpeg.avcodec_open2(ctx, codec, null);
+            if (ret < 0) { error = FFmpegLoader.ErrorText(ret); return null; }
+            var opened = ctx;
+            ctx = null;
+            return opened;
+        }
+        finally
+        {
+            ffmpeg.av_log_set_level(level);
+            if (ctx != null) ffmpeg.avcodec_free_context(&ctx);
+            if (device != null) ffmpeg.av_buffer_unref(&device);
+        }
     }
 
     /// <summary>VIDEO_BUILDER_HWDEC などで V4L2 M2M を指定するときの名前。</summary>
