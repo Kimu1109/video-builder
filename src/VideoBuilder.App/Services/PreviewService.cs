@@ -351,6 +351,8 @@ public sealed class PreviewService : IDisposable
 
     private void RenderLoop()
     {
+        // 描画のスレッドは、省電力 (EcoQoS) で動かさない (設計書 22.79)。待っている間は電力を使わない
+        using var playback = WindowsScheduling.PlaybackThread();
         while (!_quit)
         {
             _signal.WaitOne();
@@ -686,6 +688,9 @@ public sealed class PreviewService : IDisposable
         IsPlaying = true;
         // Windows: 再生中だけタイマーの精度を 1ms にする (音声のバッファを積む間隔・再生の時計が 15.6ms 刻みにならないように。設計書 22.65)
         _fineTimer ??= WindowsScheduling.FineTimer();
+        // 再生中は、このプロセスを省電力 (EcoQoS。低いクロック・遅いコア) で動かさない。ほかのウィンドウを使っている間も、
+        // 描画・デコード (FFmpeg が作るスレッドも)・音声が遅くならないように (設計書 22.79。書き出しと同じ)
+        _noThrottling ??= WindowsScheduling.NoPowerThrottling();
         StartClock();
         PlayStateChanged?.Invoke();
     }
@@ -806,10 +811,12 @@ public sealed class PreviewService : IDisposable
         _audio?.Stop();
         _fineTimer?.Dispose();
         _fineTimer = null;
+        _noThrottling?.Dispose();
+        _noThrottling = null;
         PlayStateChanged?.Invoke();
     }
 
-    private IDisposable? _fineTimer;
+    private IDisposable? _fineTimer, _noThrottling;
 
     private void Tick()
     {
