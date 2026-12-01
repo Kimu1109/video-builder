@@ -646,7 +646,8 @@ public unsafe class GpuD3D11FramesTests
         thread.Join();
         if (!OperatingSystem.IsWindows()) { Assert.Null(during); return; }
         Console.WriteLine($"thread power throttling: during={during} after={after}");
-        // 読めない古い Windows では確かめない
+        // 読めない古い Windows では確かめない。Windows 11・Windows Server 2022 (ビルド 20348) 以降 (CI のランナー) では読めること
+        if (Environment.OSVersion.Version.Build >= 20348) Assert.NotNull(during);
         if (during == null) return;
         Assert.Equal((1u, 0u), during);   // EXECUTION_SPEED を自分で決めて、省電力にしない
         Assert.Equal((0u, 0u), after);    // Windows に任せる
