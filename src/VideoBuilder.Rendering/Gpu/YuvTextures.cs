@@ -311,12 +311,13 @@ internal sealed unsafe class YuvTextures : IDisposable
                 if (planar) { error = "D3D11VA のフレームが I420 です"; return Fail(); }
                 var (texture, slice) = frame.D3D11Texture;
                 if (frame.D3D11Device is not { } device) { error = "D3D11VA のデバイスが分かりません"; return Fail(); }
-                if (D3D11DirectError == null && device.Device == _d3d11!.Device && frame.D3D11ShaderReadable)
+                var d3d11 = _d3d11!;
+                if (D3D11DirectError == null && device.Device == d3d11.Device && frame.D3D11ShaderReadable)
                 {
                     // 描画と同じデバイスでデコードしたもの: デコーダの置き場を写さずに、そのまま面ごとに取り込む (設計書 22.74)。
                     // 取り込めなければ、このあとはこれまでどおり共有のテクスチャへ写して取り込む (同じデバイスでも写せる)
                     var direct = new IntPtr[2];
-                    if (_d3d11.ImportDirect(texture, slice, _imported, direct, out var directError))
+                    if (d3d11.ImportDirect(texture, slice, _imported, direct, out var directError))
                     {
                         images = direct;
                         d3dDirect = true;
@@ -333,7 +334,7 @@ internal sealed unsafe class YuvTextures : IDisposable
                 else
                 {
                     // 別のデバイスでデコードしたもの: 描画のデバイスと共有するテクスチャへ GPU の中で写して、面ごとに取り込む (NV12 か P010)
-                    d3dSlot = _d3d11.Import(device, texture, slice, w, h, tenBit, out error);
+                    d3dSlot = d3d11.Import(device, texture, slice, w, h, tenBit, out error);
                     if (d3dSlot == null) return Fail();
                     for (int i = 0; i < 2; i++) { gl.BindTexture(GlFunctions.TEXTURE_2D, d3dSlot.Textures[i]); SetFilter(filter); }
                     ty = d3dSlot.Textures[0]; tu = tv = d3dSlot.Textures[1];
