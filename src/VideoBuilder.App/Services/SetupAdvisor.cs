@@ -22,8 +22,9 @@ public sealed record SetupItem(string Name, string Current, string Recommended, 
 /// <param name="AllAdapters">GPU の一覧 (ソフトウェアのものも。「自動」が選ぶものを決めるため)。</param>
 /// <param name="GpuFixedByEnvironment">環境変数 VIDEO_BUILDER_GPU で GPU が決められている。</param>
 /// <param name="ScreenGlFixedByEnvironment">環境変数 VIDEO_BUILDER_SCREEN_GL で画面の描画が決められている。</param>
+/// <param name="IsWindowsArm64">Windows on ARM で ARM64 版として動いているか (書き出しの既定が変わる。<see cref="ExportDefaults"/>)。</param>
 public sealed record SetupEnvironment(bool IsLinux, bool IsWindows, string? ScreenRenderer, IReadOnlyList<GpuAdapter> AllAdapters,
-    bool GpuFixedByEnvironment = false, bool ScreenGlFixedByEnvironment = false);
+    bool GpuFixedByEnvironment = false, bool ScreenGlFixedByEnvironment = false, bool IsWindowsArm64 = false);
 
 /// <summary>
 /// 計測の結果 (<see cref="SetupBenchmark"/>) から、このパソコンでいちばん速い構成を決める (設計書 22.63)。
@@ -132,12 +133,18 @@ public static class SetupAdvisor
         if (encoders.Count > 0)
         {
             var fastest = encoders[0];
-            string want = fastest.Encoder == "libx264" ? "" : fastest.Encoder;
-            string Label(string encoder) => encoder.Length == 0 ? "H.264 (x264)" : r.Encoders.FirstOrDefault(e => e.Encoder == encoder)?.Label ?? encoder;
+            // 設定が空のときに選ばれるもの (Windows on ARM では、使えれば Media Foundation。設計書 22.75)
+            string fallback = ExportDefaults.DefaultVideoEncoder(env.IsWindowsArm64, e => encoders.Any(x => x.Encoder == e));
+            string Effective(string preferred) => preferred.Length > 0 ? preferred : fallback;
+            // いちばん速いものが既定と同じなら空 (既定のまま) にし、違えば名前を入れる (既定に戻されないように)
+            string want = fastest.Encoder == fallback ? "" : fastest.Encoder;
+            string Label(string encoder) => r.Encoders.FirstOrDefault(e => e.Encoder == Effective(encoder))?.Label
+                ?? (Effective(encoder) == "libx264" ? "H.264 (x264)" : Effective(encoder));
             string reason = string.Join(" / ", encoders.Select(e => $"{e.Label} {e.Fps:0} fps"));
-            if (want.Length > 0) reason += "\n" + L.T("ハードウェアのエンコーダは、同じ品質の指定でもファイルが大きくなることがあります。");
+            if (VideoBuilder.Media.HardwareEncoders.IsHardware(fastest.Encoder))
+                reason += "\n" + L.T("ハードウェアのエンコーダは、同じ品質の指定でもファイルが大きくなることがあります。");
             items.Add(Item("書き出しの形式 (最初に選ぶもの)", Label(s.PreferredVideoEncoder), Label(want), reason,
-                s.PreferredVideoEncoder != want, x => x.PreferredVideoEncoder = want));
+                Effective(s.PreferredVideoEncoder) != fastest.Encoder, x => x.PreferredVideoEncoder = want));
         }
 
         // ---- 再生が間に合わないとき: 1080p を 30fps で描けないなら、再生中だけ解像度を下げる ----

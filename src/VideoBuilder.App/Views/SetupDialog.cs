@@ -106,7 +106,8 @@ public sealed class SetupDialog : DialogBase
         string? screen = shared is { IsD3D: false } && shared.Renderer.Length > 0 ? shared.Renderer : null;
         return new SetupEnvironment(OperatingSystem.IsLinux(), OperatingSystem.IsWindows(), screen, all,
             GpuFixedByEnvironment: !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VIDEO_BUILDER_GPU")),
-            ScreenGlFixedByEnvironment: !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VIDEO_BUILDER_SCREEN_GL")));
+            ScreenGlFixedByEnvironment: !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VIDEO_BUILDER_SCREEN_GL")),
+            IsWindowsArm64: VideoBuilder.Media.PlatformInfo.IsWindowsArm64);
     }
 
     private void ShowItems()

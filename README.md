@@ -285,7 +285,7 @@ FFmpeg を標準以外の場所に置いたときは、環境変数 `VIDEO_BUILD
 |---|---|
 | GPU 描画 | GPU があれば GPU で、なければ CPU で描画します (Linux と Windows。macOS は今のところ CPU) |
 | ハードウェアデコード | NVDEC / VAAPI / D3D11VA / D3D12VA / VideoToolbox / V4L2 など。使えなければソフトウェアに戻ります |
-| ハードウェアエンコード | NVENC / Quick Sync / AMF / VAAPI / Media Foundation / V4L2 など。使えるものが出力ダイアログに出ます |
+| ハードウェアエンコード | NVENC / Quick Sync / AMF / VAAPI / Media Foundation / V4L2 など。使えるものが出力ダイアログに出ます。Windows on ARM (Snapdragon などの PC) では、Media Foundation のハードウェアエンコーダを最初から選びます |
 | プロキシ編集 | 4K などの重い動画は、プレビュー用の小さな動画を自動で作って使います |
 
 - **使う GPU を選ぶ**: 内蔵と外付けの両方の GPU がある PC では、環境設定の「使う GPU」で選べます (既定は外付けを優先)。環境変数 `VIDEO_BUILDER_GPU` (GPU の名前の一部) でも指定できます
