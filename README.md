@@ -357,6 +357,8 @@ dotnet test
 
 - `appimagetool` が PATH にあれば AppImage まで作り、なければ展開した状態 (AppDir) で止まります
 - OpenAL Soft は同梱します。Windows の配布物のものは `packaging/openal/build-windows.ps1` で、Visual C++ の実行時ライブラリを中に入れて作ります (ほかの方法で発行すると NuGet のものになり、実行時ライブラリが入っていない PC では音が出ません)
+- 版はタグから決めます (`packaging/version.sh`。タグがなければ `0.0.0-dev`)。`video-builder --version` で確かめられます
+- リリースの手順は [docs/RELEASE_LINUX.md](docs/RELEASE_LINUX.md) の 10 章にあります
 
 ### 翻訳
 

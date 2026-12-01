@@ -26,7 +26,7 @@ video-builder 本体のソースは LGPL-3.0-or-later のままで、GPL-3.0 と
 | x264 | GPL-2.0-or-later | https://code.videolan.org/videolan/x264 | FFmpeg に組み込む (H.264 の出力) |
 | x265 | GPL-2.0-or-later | https://bitbucket.org/multicoreware/x265_git | FFmpeg に組み込む (H.265 の出力) |
 | libvpx | BSD-3-Clause | https://chromium.googlesource.com/webm/libvpx | FFmpeg に組み込む (VP9) |
-| dav1d | BSD-2-Clause | https://code.videolan.org/videolan/dav1d | FFmpeg に組み込む (AV1 の読み込み) |
+| dav1d | BSD-2-Clause | https://code.videolan.org/videolan/dav1d | FFmpeg に組み込む (AV1 の読み込み)。Linux の AppImage・tar.gz のものは、ソース (1.5.1) から作る (`packaging/dav1d/build.sh`。Ubuntu 22.04 のものは古いため) |
 | Opus | BSD-3-Clause | https://opus-codec.org/ | FFmpeg に組み込む |
 | libnuma | LGPL-2.1-or-later | https://github.com/numactl/numactl | x265 が使う。AppImage に同梱する |
 | nv-codec-headers (NVENC・NVDEC) | MIT | https://github.com/FFmpeg/nv-codec-headers | FFmpeg に組み込む (ヘッダだけ。ドライバは利用者の環境のもの) |
@@ -39,7 +39,7 @@ video-builder 本体のソースは LGPL-3.0-or-later のままで、GPL-3.0 と
 | liblzma (XZ Utils) | 0BSD | https://tukaani.org/xz/ | Windows に同梱する |
 | bzip2 | bzip2 ライセンス (BSD 系) | https://sourceware.org/bzip2/ | Windows に同梱する |
 | zlib | zlib ライセンス | https://zlib.net/ | Windows に同梱する |
-| OpenAL Soft | LGPL-2.0-or-later | https://openal-soft.org/ | 音声の再生。どの配布物にも同梱する。Windows はソース (1.24.3) から作ったもの (`soft_oal.dll`。作り方は `packaging/openal/build-windows.ps1`、ライセンスの文書は `licenses/openal-soft-COPYING`)、Flatpak はマニフェストで作ったもの (1.24.3)、Linux の tar.gz・AppImage と macOS は NuGet の Silk.NET.OpenAL.Soft.Native (1.23.1。`libopenal.so`・`libopenal.dylib`) |
+| OpenAL Soft | LGPL-2.0-or-later | https://openal-soft.org/ | 音声の再生。どの配布物にも同梱する。Windows はソース (1.24.3) から作ったもの (`soft_oal.dll`。作り方は `packaging/openal/build-windows.ps1`、ライセンスの文書は `licenses/openal-soft-COPYING`)、Flatpak はマニフェストで作ったもの (1.24.3)、Linux の tar.gz・AppImage と macOS は NuGet の Silk.NET.OpenAL.Soft.Native (1.23.1。`libopenal.so`・`libopenal.dylib`)。Linux で同梱したもののソースは GitHub Release の `*-linux-third-party-sources.tar` |
 | Avalonia UI | MIT | https://avaloniaui.net/ | |
 | ANGLE | BSD-3-Clause | https://chromium.googlesource.com/angle/angle | Windows の画面の描画と GPU 描画 (Avalonia.Angle.Windows.Natives の `av_libglesv2.dll`) |
 | SkiaSharp / HarfBuzzSharp | MIT | https://github.com/mono/SkiaSharp | |

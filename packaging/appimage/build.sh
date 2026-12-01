@@ -11,6 +11,7 @@
 # FFmpeg 9 (x264・x265 入りの GPL ビルド) は packaging/ffmpeg/build.sh で作り、usr/bin/ffmpeg に同梱する
 # (そのための開発用パッケージと patchelf が要る。README の「必要なもの」を参照)。
 # 作った FFmpeg は artifacts/ffmpeg に残し、2 回目からは使い回す。OpenAL Soft は NuGet のもの (libopenal.so) が入る (設計書 22.80)。
+# 版は packaging/version.sh で決め、video-builder-<版>-linux-<x86_64|aarch64>.AppImage という名前にする。
 # 配布物全体は GPL-3.0-or-later の条件で配る (THIRD_PARTY_NOTICES.md)。
 set -euo pipefail
 
@@ -34,13 +35,13 @@ fi
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 out="$root/artifacts/appimage"
 appdir="$out/video-builder.AppDir"
-version="$(git -C "$root" describe --tags --always 2>/dev/null || echo dev)"
+version="$("$root/packaging/version.sh")"
 
 rm -rf "$appdir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/scalable/apps"
 
 dotnet publish "$root/src/VideoBuilder.App" -c Release -r "linux-$arch" --self-contained true \
-  -p:DebugType=none -p:PublishSingleFile=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true -o "$appdir/usr/bin"
+  -p:DebugType=none -p:PublishSingleFile=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true -p:Version="$version" -o "$appdir/usr/bin"
 
 # 同梱するプラグイン (VOICEVOX 連携など)
 "$root/packaging/publish-plugins.sh" "$appdir/usr/bin"
@@ -65,8 +66,8 @@ chmod +x "$appdir/AppRun" "$appdir/usr/bin/video-builder"
 
 echo "AppDir: $appdir"
 if command -v appimagetool >/dev/null 2>&1; then
-  ARCH="$appimage_arch" appimagetool "$appdir" "$out/video-builder-$version-$appimage_arch.AppImage"
-  echo "AppImage: $out/video-builder-$version-$appimage_arch.AppImage"
+  ARCH="$appimage_arch" appimagetool "$appdir" "$out/video-builder-$version-linux-$appimage_arch.AppImage"
+  echo "AppImage: $out/video-builder-$version-linux-$appimage_arch.AppImage"
 else
   echo "appimagetool が見つからないため、AppDir までで終了します。"
   echo "https://github.com/AppImage/appimagetool から入手して、もう一度実行してください。"

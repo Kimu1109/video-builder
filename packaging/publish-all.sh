@@ -12,10 +12,12 @@
 # ライセンスの文書 (LICENSE・COPYING・COPYING.LESSER・THIRD_PARTY_NOTICES.md) も licenses/ に入れる。
 # OpenAL Soft (音声の再生) は NuGet のもの (Silk.NET.OpenAL.Soft.Native) が入る。Windows は、artifacts/openal-bundle/<RID>/ があれば
 # (packaging/openal/build-windows.ps1 で作る。Visual C++ の実行時ライブラリが要らないもの)、それに置き換える (設計書 22.80)。
+# 版は packaging/version.sh で決める (リリースではタグ。手元では 0.0.0-dev)。
 # 同梱するプラグインは plugins/ に入れる (packaging/publish-plugins.sh)。
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+version="$("$root/packaging/version.sh")"
 rids=("$@")
 [ ${#rids[@]} -eq 0 ] && rids=(linux-x64 linux-arm64 win-x64 win-arm64 osx-x64 osx-arm64)
 failed=0
@@ -23,7 +25,7 @@ failed=0
 for rid in "${rids[@]}"; do
   out="$root/artifacts/publish/$rid"
   rm -rf "$out"
-  echo "== $rid"
+  echo "== $rid ($version)"
   # Linux・Windows は ReadyToRun (前もって機械語にしておく) で発行し、起動時の JIT の時間を減らす。AppImage (appimage/build.sh) と同じ。
   # Flatpak と tar.gz はこのスクリプトで発行したものを使う。Windows は x64・arm64 とも (crossgen2 はほかの OS・CPU 向けにも作れる)
   # Composite (本体・ライブラリ・.NET をまとめて 1 つの機械語にする) にする。起動が 3〜4 割速い (設計書 22.78)。
@@ -31,7 +33,7 @@ for rid in "${rids[@]}"; do
   r2r=()
   case "$rid" in linux-*|win-*) r2r=(-p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true) ;; esac
   if ! dotnet publish "$root/src/VideoBuilder.App" -c Release -r "$rid" --self-contained true \
-       -p:DebugType=none -p:PublishSingleFile=false ${r2r[@]+"${r2r[@]}"} -o "$out" -v q -nologo; then
+       -p:DebugType=none -p:PublishSingleFile=false -p:Version="$version" ${r2r[@]+"${r2r[@]}"} -o "$out" -v q -nologo; then
     echo "!! $rid: 発行に失敗しました" >&2; failed=1; continue
   fi
   case "$rid" in

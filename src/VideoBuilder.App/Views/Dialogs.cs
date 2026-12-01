@@ -494,8 +494,7 @@ public sealed class AboutDialog : DialogBase
     {
         var name = new TextBlock { Text = "video-builder", FontSize = 18, FontWeight = FontWeight.SemiBold };
         Body.Children.Add(name);
-        var version = typeof(AboutDialog).Assembly.GetName().Version;
-        Body.Children.Add(new TextBlock { Text = $"バージョン {version?.ToString(3) ?? "0.1.0"}" });
+        Body.Children.Add(new TextBlock { Text = $"バージョン {AppInfo.Display}" });
         Body.Children.Add(new TextBlock { Text = "AviUtl ライクな操作感の動画編集アプリ。", TextWrapping = TextWrapping.Wrap });
         Body.Children.Add(new TextBlock { Text = "ライセンス: LGPL-3.0-or-later", Margin = new Thickness(0, 8, 0, 0) });
         // 読み込んだ FFmpeg のライセンス (同梱するものは x264・x265 入りの GPL ビルド。THIRD_PARTY_NOTICES.md)

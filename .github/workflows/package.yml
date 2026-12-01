@@ -4,8 +4,18 @@ name: Package
 # Linux は発行したフォルダ (tar.gz) と AppImage を作る。
 # FFmpeg はその OS の上でしか作れないので、それぞれの OS のランナーで packaging/ffmpeg/build.sh を実行する。
 # 作った FFmpeg だけで (開発用のライブラリを見ずに) 動くことを、テストの一部を流して確かめる。
+#
+# リリース (docs/RELEASE_LINUX.md の 4 章): v0.2.0 のようなタグを push すると、全部のジョブのあとに release ジョブが動き、
+# 配布物・ソース・SHA256SUMS (署名付き) をそろえて、GitHub Release を「下書き」で作る。公開は人が確かめてから行う。
+# 版はタグから決める (packaging/version.sh)。タグ以外で動いたときは 0.0.0-dev。
+# 手で動かすとき (workflow_dispatch) に release_dry_run を付けると、Release は作らずに、そろえたものを Artifacts に置く。
 on:
   workflow_dispatch:
+    inputs:
+      release_dry_run:
+        description: リリースに載せるものを作ってみる (Release は作らない)
+        type: boolean
+        default: false
   push:
     tags: ['v*']
   pull_request:
@@ -21,15 +31,17 @@ env:
   SMOKE_TESTS: FullyQualifiedName~AnimatedImageTests|FullyQualifiedName~PackagingTests|FullyQualifiedName~FFmpegBuildTests
 
 jobs:
+  # 対応する最も古い Ubuntu (22.04) で作る。同梱する FFmpeg・x264・x265・OpenAL は、作った環境の glibc を求めるので、
+  # 24.04 で作ると 22.04 では起動できない (docs/RELEASE_LINUX.md の 4.1)。packaging/check-glibc.sh で確かめる
   linux:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - runner: ubuntu-22.04
             arch: x64
             appimage_arch: x86_64
-          - runner: ubuntu-24.04-arm   # arm64 のランナー (FFmpeg はその CPU の上でしか作れない)
+          - runner: ubuntu-22.04-arm   # arm64 のランナー (FFmpeg はその CPU の上でしか作れない)
             arch: arm64
             appimage_arch: aarch64
     runs-on: ${{ matrix.runner }}
@@ -38,13 +50,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # AppImage の名前に git describe の結果を使う
+          fetch-depth: 0   # タグ以外で動いたときも、今のコミットのタグを見る (packaging/version.sh)
+      - name: Decide the version
+        run: echo "VB_VERSION=$(packaging/version.sh)" | tee -a "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - name: Install codec libraries
-        # file・desktop-file-utils は appimagetool が使う
-        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libffmpeg-nvenc-dev libva-dev libdrm-dev patchelf file desktop-file-utils xvfb
+        # file・desktop-file-utils は appimagetool が使う。xvfb は発行したアプリを起動して確かめるのに使う
+        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libopus-dev libva-dev libdrm-dev patchelf file desktop-file-utils xvfb meson ninja-build
+      - name: Build dav1d
+        # 22.04 の libdav1d は 0.9.2 で、FFmpeg 9 は 1.0.0 以上を求めるので、ソースから作って /usr/local に入れる (FFmpeg の --bundle が同梱する)
+        run: |
+          sudo packaging/dav1d/build.sh --prefix /usr/local
+          sudo ldconfig
+          pkg-config --modversion dav1d
+      - name: Install NVENC headers
+        # 22.04 の libffmpeg-nvenc-dev は古いので、Windows と同じ版を git から入れる
+        run: |
+          git clone https://github.com/FFmpeg/nv-codec-headers.git "$RUNNER_TEMP/nv-codec-headers"
+          cd "$RUNNER_TEMP/nv-codec-headers"
+          git checkout "$NV_CODEC_HEADERS_COMMIT"
+          sudo make install PREFIX=/usr/local
       - name: Build FFmpeg
         # prefix は appimage/build.sh と同じ場所にして、AppImage を作るときに使い回す
         run: packaging/ffmpeg/build.sh --prefix "artifacts/ffmpeg/$RID" --bundle "artifacts/ffmpeg-bundle/$RID"
@@ -75,7 +102,15 @@ jobs:
       - name: Publish
         run: |
           packaging/publish-all.sh "$RID"
-          tar -C artifacts/publish -czf "artifacts/video-builder-$RID.tar.gz" --transform "s|^$RID|video-builder|" "$RID"
+          tar -C artifacts/publish -czf "artifacts/video-builder-$VB_VERSION-$RID.tar.gz" --transform "s|^$RID|video-builder-$VB_VERSION|" "$RID"
+      - name: Check the version of the published app
+        # 画面を出さずに版だけを出す (Program.cs の --version)。タグの版が入っていること
+        run: |
+          got="$(artifacts/publish/$RID/video-builder --version)"
+          echo "$got"
+          case "$got" in "video-builder $VB_VERSION"|"video-builder $VB_VERSION ("*) ;; *) echo "版が $VB_VERSION ではありません" >&2; exit 1 ;; esac
+      - name: Check that it runs on Ubuntu 22.04 (glibc 2.35)
+        run: packaging/check-glibc.sh "artifacts/publish/$RID"
       - name: Check that the published app starts
         # Composite の ReadyToRun で発行したものが起動できること (仮想の X サーバーの上で、ウィンドウを出すまで)。
         # 起動にかかった時間も記録する (設計書 22.78。1 回目はファイルの読み込みを含む)
@@ -95,7 +130,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: video-builder-${{ env.RID }}
-          path: artifacts/video-builder-${{ env.RID }}.tar.gz
+          path: artifacts/video-builder-${{ env.VB_VERSION }}-${{ env.RID }}.tar.gz
       - name: Install appimagetool
         # ランナーには FUSE がないので、展開して動かす (APPIMAGE_EXTRACT_AND_RUN)
         run: |
@@ -113,7 +148,11 @@ jobs:
           file "$app"
           # 中の実行ファイルと FFmpeg がこの CPU 向けであること
           file artifacts/appimage/video-builder.AppDir/usr/bin/video-builder artifacts/appimage/video-builder.AppDir/usr/bin/ffmpeg/libavcodec.so.63 \
-            | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'aarch64' || 'x86-64' }}" | grep -qx 2
+            artifacts/appimage/video-builder.AppDir/usr/bin/libopenal.so \
+            | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'aarch64' || 'x86-64' }}" | grep -qx 3
+          packaging/check-glibc.sh artifacts/appimage/video-builder.AppDir
+          # 名前に版が入っていること
+          [ "$(basename "$app")" = "video-builder-$VB_VERSION-linux-${{ matrix.appimage_arch }}.AppImage" ]
       - uses: actions/upload-artifact@v4
         with:
           name: video-builder-${{ matrix.appimage_arch }}.AppImage
@@ -136,6 +175,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - name: Decide the version
+        run: echo "VB_VERSION=$(packaging/version.sh)" | tee -a "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -165,7 +206,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: video-builder-${{ matrix.arch }}.flatpak
-          path: artifacts/flatpak/video-builder-${{ matrix.arch }}.flatpak
+          path: artifacts/flatpak/video-builder-${{ env.VB_VERSION }}-linux-${{ matrix.flatpak_arch }}.flatpak
+          if-no-files-found: error
 
   # Windows の x64 と arm64 (Windows on ARM・Snapdragon の PC)。arm64 は GitHub の arm64 ランナーで、エミュレーションなしで作る。
   # arm64 は MSYS2 の CLANGARM64 で作る。NVENC・AMF は ARM64 の Windows にないので入れない
@@ -201,6 +243,8 @@ jobs:
           path-type: inherit   # dotnet を使えるようにする
           install: make diffutils curl xz tar git
           pacboy: ${{ matrix.pacboy }}
+      - name: Decide the version
+        run: echo "VB_VERSION=$(packaging/version.sh)" | tee -a "$GITHUB_ENV"
       - name: Install NVENC headers
         if: matrix.rid == 'win-x64'
         run: |
@@ -292,10 +336,19 @@ jobs:
             "{0}: 0x{1:X4}" -f $f, $machine
             if ($machine -ne $want) { throw "$f is not built for $env:RID" }
           }
+      - name: Zip
+        # 展開すると video-builder-<版>/ ができるようにする
+        shell: pwsh
+        run: |
+          $dir = "artifacts/zip/video-builder-$env:VB_VERSION"
+          New-Item -ItemType Directory -Force artifacts/zip | Out-Null
+          Copy-Item -Recurse "artifacts/publish/$env:RID" $dir
+          Compress-Archive -Path $dir -DestinationPath "artifacts/video-builder-$env:VB_VERSION-$env:RID.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: video-builder-${{ matrix.rid }}
-          path: artifacts/publish/${{ matrix.rid }}
+          path: artifacts/video-builder-${{ env.VB_VERSION }}-${{ matrix.rid }}.zip
+          if-no-files-found: error
 
   macos:
     strategy:
@@ -309,6 +362,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - name: Decide the version
+        run: echo "VB_VERSION=$(packaging/version.sh)" | tee -a "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -330,7 +385,73 @@ jobs:
           dotnet test tests/VideoBuilder.Tests --filter "$SMOKE_TESTS"
       - name: Publish
         run: packaging/publish-all.sh ${{ matrix.rid }}
+      - name: Zip
+        # ditto は実行権などを保ったまま zip にする。展開すると video-builder-<版>/ ができる
+        run: |
+          mkdir -p artifacts/zip
+          cp -R "artifacts/publish/${{ matrix.rid }}" "artifacts/zip/video-builder-$VB_VERSION"
+          ditto -c -k --keepParent "artifacts/zip/video-builder-$VB_VERSION" "artifacts/video-builder-$VB_VERSION-${{ matrix.rid }}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: video-builder-${{ matrix.rid }}
-          path: artifacts/publish/${{ matrix.rid }}
+          path: artifacts/video-builder-${{ env.VB_VERSION }}-${{ matrix.rid }}.zip
+          if-no-files-found: error
+
+  # リリース (docs/RELEASE_LINUX.md の 4 章)。タグのときは GitHub Release を下書きで作る。
+  # 手で動かして release_dry_run を付けたときは、そろえたものを Artifacts (release-dry-run) に置くだけ。
+  # 署名の秘密鍵は Environment「release」のシークレット RELEASE_SIGNING_KEY (packaging/release/new-signing-key.sh で作る)
+  release:
+    needs: [linux, flatpak, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_dry_run)
+    # 同梱したライブラリのソースパッケージを、配布物を作ったのと同じ Ubuntu (22.04) から取る
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: write       # Release を作る
+      id-token: write       # 出所の証明 (Sigstore)
+      attestations: write
+    env:
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide the version
+        run: echo "VB_VERSION=$(packaging/version.sh)" | tee -a "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts/in
+      - name: Enable Ubuntu source packages
+        run: |
+          for suite in jammy jammy-updates; do
+            echo "deb-src http://archive.ubuntu.com/ubuntu $suite main restricted universe multiverse"
+          done | sudo tee /etc/apt/sources.list.d/video-builder-deb-src.list
+          echo "deb-src http://security.ubuntu.com/ubuntu jammy-security main restricted universe multiverse" \
+            | sudo tee -a /etc/apt/sources.list.d/video-builder-deb-src.list
+          sudo apt-get update
+      - name: Assemble the release
+        run: packaging/release/assemble.sh artifacts/in dist
+      - name: Sign SHA256SUMS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          # タグのリリースでは署名を必ず付ける。試しに作るときは、鍵がなければ署名なしで続ける
+          if [ "$PUBLISH" != true ] && [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::RELEASE_SIGNING_KEY がないので署名しません (試しに作るときだけ)"
+            exit 0
+          fi
+          packaging/release/sign.sh dist
+      - uses: actions/attest-build-provenance@v2
+        if: env.PUBLISH == 'true'
+        with:
+          subject-path: dist/*
+      - name: Create the draft release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/release/publish-draft.sh dist "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v4
+        if: env.PUBLISH != 'true'
+        with:
+          name: release-dry-run
+          path: dist
