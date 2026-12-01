@@ -439,6 +439,75 @@ public class GpuTransferTests
         Assert.Null(GlFunctions.ParseVersion("unknown"));
     }
 
+    /// <summary>
+    /// 面のテクスチャがフレームより大きい (デコーダの置き場をそのまま取り込んだとき。設計書 22.74) ときも、
+    /// フレームの大きさちょうどのテクスチャと画素まで同じ絵になる (余白を読まない)。FFmpeg も Direct3D 11 も使わずに、GL だけで確かめる。
+    /// </summary>
+    [Theory]
+    [InlineData(62, 34, 1)]
+    [InlineData(62, 34, 2)]
+    [InlineData(61, 33, 1)]
+    [InlineData(61, 33, 2)]
+    public unsafe void Gpu_yuv_conversion_reads_only_the_frame_part_of_padded_planes(int fw, int fh, int mode)
+    {
+        using var gpu = Gpu();
+        if (gpu == null) return;
+        gpu.MakeCurrent();
+        var gl = gpu.Gl!;
+        using var yuv = YuvTextures.Create(gpu, out var error);
+        Assert.True(yuv != null, error);
+        int cw = (fw + 1) / 2, ch = (fh + 1) / 2;
+        const int tw = 80, th = 48;
+        var y = new byte[fw * fh];
+        var uv = new byte[cw * ch * 2];
+        for (int i = 0; i < y.Length; i++) y[i] = (byte)(16 + (i * 7 + i / fw * 3) % 220);
+        for (int i = 0; i < uv.Length; i++) uv[i] = (byte)(30 + (i * 11 + i / (cw * 2) * 5) % 200);
+        // 余白は目立つ値 (0 と 255) にしておく
+        var py = new byte[tw * th];
+        var puv = new byte[(tw / 2) * (th / 2) * 2];
+        Array.Fill(py, (byte)255);
+        for (int r = 0; r < fh; r++) Array.Copy(y, r * fw, py, r * tw, fw);
+        for (int r = 0; r < ch; r++) Array.Copy(uv, r * cw * 2, puv, r * tw, cw * 2);
+
+        var textures = new List<uint>();
+        uint Texture(byte[] data, int w, int h, uint internalFormat, uint format)
+        {
+            uint t = gl.GenTexture();
+            textures.Add(t);
+            gl.BindTexture(GlFunctions.TEXTURE_2D, t);
+            gl.PixelStorei(GlFunctions.UNPACK_ALIGNMENT, 1);
+            fixed (byte* p = data) gl.TexImage2D(GlFunctions.TEXTURE_2D, 0, (int)internalFormat, w, h, 0, format, GlFunctions.UNSIGNED_BYTE, p);
+            gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MIN_FILTER, GlFunctions.NEAREST);
+            gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MAG_FILTER, GlFunctions.NEAREST);
+            gl.BindTexture(GlFunctions.TEXTURE_2D, 0);
+            return t;
+        }
+        try
+        {
+            uint ey = Texture(y, fw, fh, GlFunctions.R8, GlFunctions.RED), euv = Texture(uv, cw, ch, GlFunctions.RG8, GlFunctions.RG);
+            uint ty = Texture(py, tw, th, GlFunctions.R8, GlFunctions.RED), tuv = Texture(puv, tw / 2, th / 2, GlFunctions.RG8, GlFunctions.RG);
+            gpu.Context.ResetContext();
+            using var expected = yuv!.ConvertNv12PlanesForTest(ey, euv, fw, fh, mode);
+            using var actual = yuv.ConvertNv12PlanesForTest(ty, tuv, fw, fh, mode, (tw, th));
+            Assert.NotNull(expected);
+            Assert.NotNull(actual);
+            using var a = new SKBitmap(new SKImageInfo(fw, fh, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var b = new SKBitmap(new SKImageInfo(fw, fh, SKColorType.Rgba8888, SKAlphaType.Premul));
+            Assert.True(actual!.ReadPixels(a.Info, a.GetPixels(), a.RowBytes, 0, 0));
+            Assert.True(expected!.ReadPixels(b.Info, b.GetPixels(), b.RowBytes, 0, 0));
+            var got = a.Bytes;
+            var want = b.Bytes;
+            for (int i = 0; i < want.Length; i++)
+                Assert.True(got[i] == want[i], $"画素 ({i / 4 % fw}, {i / 4 / fw}) の {i % 4}: {got[i]} != {want[i]}");
+        }
+        finally
+        {
+            gpu.MakeCurrent();
+            foreach (var t in textures) gl.DeleteTexture(t);
+            gpu.Context.ResetContext();
+        }
+    }
+
     private static unsafe void CheckYuvConversion(GpuContext gpu, FFmpeg.AutoGen.AVPixelFormat format, int w, int h)
     {
         var layout = VideoReader.YuvFormatOf(format)!.Value;

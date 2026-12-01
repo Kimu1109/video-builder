@@ -1,3 +1,4 @@
+using SkiaSharp;
 using VideoBuilder.Media;
 using VideoBuilder.Rendering;
 
@@ -167,6 +168,100 @@ public unsafe class GpuD3D11FramesTests
             D3D11.Release(source);
             D3D11.Release(context);
             DxgiAdapters.Release(device);
+            gpu.Context.ResetContext();
+        }
+    }
+
+    /// <summary>
+    /// 描画と同じデバイスでデコードしたフレーム (設計書 22.74) の代わり: 描画のデバイスに、置き場のように大きめ (16 の倍数) の
+    /// NV12 のテクスチャの配列 (シェーダから読める) を作り、写さずに取り込んで RGBA にする。
+    /// フレームの大きさのテクスチャを変換したものと、画素まで同じになること (置き場の余白を読まないこと)。
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Gpu_d3d11_frames_decoded_on_the_drawing_device_are_imported_without_copying(int mode)
+    {
+        using var gpu = OpenGpu();
+        if (gpu == null || !OperatingSystem.IsWindows()) return;
+        gpu.MakeCurrent();
+        var gl = gpu.Gl!;
+        Console.WriteLine($"decoder output readable: {D3D11.DecoderOutputReadableError(gpu.D3DDevice) ?? "yes"}");
+        using var import = D3D11FrameImport.Create(gpu, out var error);
+        Assert.True(import != null, error);
+        using var yuv = YuvTextures.Create(gpu, out error);
+        Assert.True(yuv != null, error);
+
+        // フレームは 62 x 34 (偶数だが 16 の倍数ではない)、置き場は 80 x 48。余白には目立つ値を入れておく
+        const int fw = 62, fh = 34, tw = 80, th = 48;
+        var frame = Pattern(fw, fh, 5);
+        var slices = new byte[2][];
+        for (int s = 0; s < 2; s++)
+        {
+            var data = new byte[tw * th + tw * (th / 2)];
+            Array.Fill(data, (byte)(s == 0 ? 0 : 255));
+            for (int r = 0; r < fh; r++) Array.Copy(frame.Y, r * fw, data, r * tw, fw);
+            for (int r = 0; r < fh / 2; r++) Array.Copy(frame.UV, r * fw, data, tw * th + r * tw, fw);
+            slices[s] = data;
+        }
+        IntPtr source = IntPtr.Zero;
+        uint refY = 0, refUv = 0;
+        var textures = new uint[2];
+        var images = new IntPtr[2];
+        try
+        {
+            fixed (byte* p0 = slices[0], p1 = slices[1])
+            {
+                var initial = stackalloc D3D11.SubresourceData[2];
+                initial[0] = new D3D11.SubresourceData { SysMem = p0, SysMemPitch = tw };
+                initial[1] = new D3D11.SubresourceData { SysMem = p1, SysMemPitch = tw };
+                var desc = new D3D11.Texture2DDesc
+                {
+                    Width = tw, Height = th, MipLevels = 1, ArraySize = 2, Format = D3D11.DXGI_FORMAT_NV12, SampleCount = 1,
+                    Usage = D3D11.USAGE_DEFAULT, BindFlags = D3D11.BIND_SHADER_RESOURCE,
+                };
+                int hr = D3D11.CreateTexture2D(gpu.D3DDevice, desc, initial, out source);
+                Assert.True(hr >= 0, $"NV12 のテクスチャを作れません (0x{hr:X8})");
+            }
+            // 2 枚目 (余白が 255) を取り込む: 配列の位置も指定どおりに読むこと
+            Assert.True(import!.ImportDirect(source, 1, textures, images, out error), error);
+            using var direct = yuv!.ConvertNv12PlanesForTest(textures[0], textures[1], fw, fh, mode, (tw, th));
+            Assert.NotNull(direct);
+
+            // 比べる相手: フレームの大きさちょうどの面のテクスチャ (これまでの経路と同じ)
+            gl.PixelStorei(GlFunctions.UNPACK_ALIGNMENT, 1);
+            refY = gl.GenTexture();
+            gl.BindTexture(GlFunctions.TEXTURE_2D, refY);
+            fixed (byte* p = frame.Y) gl.TexImage2D(GlFunctions.TEXTURE_2D, 0, (int)GlFunctions.R8, fw, fh, 0, GlFunctions.RED, GlFunctions.UNSIGNED_BYTE, p);
+            refUv = gl.GenTexture();
+            gl.BindTexture(GlFunctions.TEXTURE_2D, refUv);
+            fixed (byte* p = frame.UV) gl.TexImage2D(GlFunctions.TEXTURE_2D, 0, (int)GlFunctions.RG8, fw / 2, fh / 2, 0, GlFunctions.RG, GlFunctions.UNSIGNED_BYTE, p);
+            foreach (var t in new[] { refY, refUv })
+            {
+                gl.BindTexture(GlFunctions.TEXTURE_2D, t);
+                gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MIN_FILTER, GlFunctions.NEAREST);
+                gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MAG_FILTER, GlFunctions.NEAREST);
+            }
+            gl.BindTexture(GlFunctions.TEXTURE_2D, 0);
+            gpu.Context.ResetContext();
+            using var expected = yuv.ConvertNv12PlanesForTest(refY, refUv, fw, fh, mode);
+            Assert.NotNull(expected);
+
+            using var a = new SKBitmap(new SKImageInfo(fw, fh, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var b = new SKBitmap(new SKImageInfo(fw, fh, SKColorType.Rgba8888, SKAlphaType.Premul));
+            Assert.True(direct!.ReadPixels(a.Info, a.GetPixels(), a.RowBytes, 0, 0));
+            Assert.True(expected!.ReadPixels(b.Info, b.GetPixels(), b.RowBytes, 0, 0));
+            var got = a.Bytes;
+            var want = b.Bytes;
+            for (int i = 0; i < want.Length; i++)
+                Assert.True(got[i] == want[i], $"画素 ({i / 4 % fw}, {i / 4 / fw}) の {i % 4}: {got[i]} != {want[i]}");
+        }
+        finally
+        {
+            gpu.MakeCurrent();
+            import?.DestroyImages(images);
+            foreach (var t in textures.Concat(new[] { refY, refUv })) if (t != 0) gl.DeleteTexture(t);
+            D3D11.Release(source);
             gpu.Context.ResetContext();
         }
     }

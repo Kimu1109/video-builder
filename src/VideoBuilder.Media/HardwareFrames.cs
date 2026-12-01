@@ -135,6 +135,35 @@ public sealed unsafe class HardwareFrame : IDisposable
         Kind == HardwareFrameKinds.D3D11 && _frame != null ? ((IntPtr)_frame->data[0], (int)(nint)_frame->data[1]) : default;
 
     /// <summary>
+    /// Direct3D 11 のフレームのテクスチャを、シェーダから読めるか (置き場が D3D11_BIND_SHADER_RESOURCE 付きで作られているか)。
+    /// 描画のデバイスでデコードしたもの (<see cref="D3D11DecoderDevice"/>) は読めるので、写さずにそのまま描画 (ANGLE) に取り込める。
+    /// </summary>
+    public bool D3D11ShaderReadable
+    {
+        get
+        {
+            if (Kind != HardwareFrameKinds.D3D11 || _frame == null || _frame->hw_frames_ctx == null) return false;
+            var fc = (AVHWFramesContext*)_frame->hw_frames_ctx->data;
+            return (((AVD3D11VAFramesContextLayout*)fc->hwctx)->BindFlags & D3D11BindShaderResource) != 0;
+        }
+    }
+
+    /// <summary>
+    /// Direct3D 11 のフレームのテクスチャ (置き場) の大きさ。デコーダの置き場は 16 などの倍数に切り上げてあるので、フレームより大きいことがある。
+    /// </summary>
+    public (int Width, int Height) D3D11TextureSize
+    {
+        get
+        {
+            if (Kind != HardwareFrameKinds.D3D11 || _frame == null || _frame->hw_frames_ctx == null) return default;
+            var fc = (AVHWFramesContext*)_frame->hw_frames_ctx->data;
+            return (fc->width, fc->height);
+        }
+    }
+
+    internal const uint D3D11BindShaderResource = 0x8, D3D11BindDecoder = 0x200;
+
+    /// <summary>
     /// Direct3D 11 のフレームのデバイス (AVD3D11VADeviceContext の device・device_context と、その排他の lock・unlock)。
     /// device_context は FFmpeg (デコーダ・エンコーダ) も別のスレッドで使うので、使う間は Lock で排他する。
     /// </summary>
@@ -154,6 +183,17 @@ public sealed unsafe class HardwareFrame : IDisposable
     internal struct AVD3D11VADeviceContextLayout
     {
         public IntPtr Device, DeviceContext, VideoDevice, VideoContext, Lock, Unlock, LockCtx;
+        /// <summary>このデバイスで作るフレームの置き場に足す BindFlags・MiscFlags (FFmpeg 7.1 から)。</summary>
+        public uint BindFlags, MiscFlags;
+    }
+
+    // libavutil/hwcontext_d3d11va.h の AVD3D11VAFramesContext (FFmpeg.AutoGen にはない)
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AVD3D11VAFramesContextLayout
+    {
+        public IntPtr Texture;
+        public uint BindFlags, MiscFlags;
+        public IntPtr TextureInfos;
     }
 
     // ---------------- VAAPI: DMA-BUF として取り出す ----------------

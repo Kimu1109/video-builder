@@ -37,17 +37,22 @@ internal sealed unsafe class YuvTextures : IDisposable
         uniform vec2 chroma;
         uniform ivec2 csize;
         uniform float scale;
+        uniform vec2 extent;
         void main() {
-            vec2 c = uv * chroma;
-            float y = texture(ty, uv).r * scale;
+            // 面のうち、フレームの部分だけを読む (デコーダの置き場をそのまま取り込むと、テクスチャはフレームより大きい。設計書 22.74)。
+            // 縮めるとき (補間する) に置き場の余白が混ざらないよう、端の画素の中心より外は読まない。
+            // 面のテクスチャがフレームと同じ大きさなら、端で止める (CLAMP_TO_EDGE) のと同じ値になる
+            vec2 ysize = vec2(textureSize(ty, 0));
+            vec2 c = min(uv * chroma, (vec2(csize) - 0.5) / vec2(textureSize(tu, 0)));
+            float y = texture(ty, min(uv * extent, extent - 0.5 / ysize)).r * scale;
             vec2 uvc;
             if (nv12 == 2) {
                 // sws の NV12 の変換 (x64) と同じ読み方: 横は 2 画素で同じ値、縦は補間する。
                 // U・V の行 k は、Y の行 2k+1 の位置にあるとみなされる (sws で測った結果: 行 2k+1 で 1、行 2k・2k+2 で 0.5)
-                float lumaRow = uv.y * float(textureSize(ty, 0).y) - 0.5;
+                float lumaRow = uv.y * extent.y * float(textureSize(ty, 0).y) - 0.5;
                 float row = (lumaRow - 1.0) * 0.5;
                 int r0 = int(floor(row));
-                int x = min(int(c.x * float(csize.x)), csize.x - 1);
+                int x = min(int(c.x * float(textureSize(tu, 0).x)), csize.x - 1);
                 vec2 a = texelFetch(tu, ivec2(x, clamp(r0, 0, csize.y - 1)), 0).rg;
                 vec2 b = texelFetch(tu, ivec2(x, clamp(r0 + 1, 0, csize.y - 1)), 0).rg;
                 uvc = mix(a, b, row - float(r0));
@@ -65,7 +70,7 @@ internal sealed unsafe class YuvTextures : IDisposable
     private readonly GpuContext _gpu;
     private readonly GlFunctions _gl;
     private readonly uint _program, _vao, _fbo;
-    private readonly int _locNv12, _locM, _locOff, _locChroma, _locCsize, _locScale;
+    private readonly int _locNv12, _locM, _locOff, _locChroma, _locCsize, _locScale, _locExtent;
     // Y・U (NV12 なら UV)・V の面のテクスチャ。大きさ・形式が変わったときだけ作り直す
     private readonly uint[] _planes = new uint[3];
     private readonly (int W, int H, uint Format)[] _planeShape = new (int, int, uint)[3];
@@ -89,6 +94,11 @@ internal sealed unsafe class YuvTextures : IDisposable
     /// <summary>GPU 上のまま取り込んで変換した回数 (計測・テスト用)。</summary>
     public long HardwareConverted { get; private set; }
 
+    /// <summary>D3D11VA のフレームを、デコーダの置き場から写さずにそのまま取り込んだ回数 (計測・テスト用。設計書 22.74)。</summary>
+    public long D3D11DirectFrames { get; private set; }
+    /// <summary>描画と同じデバイスでデコードしたフレームを、写さずに取り込めなかったとき、その理由 (このあとは写して取り込む)。</summary>
+    public string? D3D11DirectError { get; private set; }
+
     /// <summary>変換した回数 (計測・テスト用)。</summary>
     public long Converted { get; private set; }
 
@@ -109,6 +119,7 @@ internal sealed unsafe class YuvTextures : IDisposable
         _locChroma = gl.Uniform(program, "chroma");
         _locCsize = gl.Uniform(program, "csize");
         _locScale = gl.Uniform(program, "scale");
+        _locExtent = gl.Uniform(program, "extent");
         _release = ctx => { if (ctx is (uint t, int w, int h)) _returned.Enqueue((t, w, h)); };
         var errors = new List<string>();
         if (Environment.GetEnvironmentVariable("VIDEO_BUILDER_GPU_FRAMES") == "0") errors.Add("VIDEO_BUILDER_GPU_FRAMES=0");
@@ -188,6 +199,21 @@ internal sealed unsafe class YuvTextures : IDisposable
         return Wrap(output, w, h);
     }
 
+    /// <summary>
+    /// テスト用: NV12 の Y・UV の面のテクスチャ (8 ビット、リミテッドレンジ) を RGBA にした画像。
+    /// texture は Y の面のテクスチャの大きさ (省けばフレームと同じ大きさ)。フレームはその左上の w x h。mode は Draw の読み方 (1 か 2)。
+    /// </summary>
+    internal SKImage? ConvertNv12PlanesForTest(uint ty, uint tuv, int w, int h, int mode, (int W, int H) texture = default)
+    {
+        uint output = TakeOutput(w, h);
+        try
+        {
+            if (!Draw(output, w, h, w, h, (w + 1) / 2, (h + 1) / 2, 1, 1, false, mode, 1f, ty, tuv, tuv, texture)) { ReturnOutput(output, w, h); return null; }
+        }
+        finally { _gpu.Context.ResetContext(); }
+        return Wrap(output, w, h);
+    }
+
     /// <summary>描いた絵 (RGBA8 のテクスチャ) を Skia の画像にする。</summary>
     private SKImage? Wrap(uint output, int w, int h)
     {
@@ -203,7 +229,12 @@ internal sealed unsafe class YuvTextures : IDisposable
     /// Y・U・V のテクスチャから、output (ow x oh の RGBA8) に描く。w・h は元のフレームの大きさ、cw・ch は U・V の面の大きさ。
     /// mode は NV12 の U・V の読み方 (0: NV12 でない, 1: 補間しない/テクスチャの補間に任せる, 2: sws の x64 と同じく縦に補間)。
     /// </summary>
-    private bool Draw(uint output, int w, int h, int ow, int oh, int cw, int ch, int shiftX, int shiftY, bool fullRange, int mode, float scale, uint ty, uint tu, uint tv)
+    /// <param name="texture">
+    /// Y の面のテクスチャの大きさ。U・V の面はその縦横半分 (shiftX・shiftY)。省けば (0, 0)、面のテクスチャはフレームと同じ大きさ
+    /// (Y は w x h ほど、U・V は cw x ch)。デコーダの置き場をそのまま取り込んだとき (設計書 22.74) は、置き場の大きさを渡す。
+    /// </param>
+    private bool Draw(uint output, int w, int h, int ow, int oh, int cw, int ch, int shiftX, int shiftY, bool fullRange, int mode, float scale, uint ty, uint tu, uint tv,
+        (int W, int H) texture = default)
     {
         var gl = _gl;
         {
@@ -225,7 +256,10 @@ internal sealed unsafe class YuvTextures : IDisposable
             fixed (float* mp = matrix) gl.UniformMatrix3fv(_locM, 1, 0, mp);
             gl.Uniform3f(_locOff, offset.X, offset.Y, offset.Z);
             // U・V の面は、Y の面と同じ範囲を指すように (奇数の幅・高さでは、U・V の面の方が少し広い)
-            gl.Uniform2f(_locChroma, (float)w / (cw << shiftX), (float)h / (ch << shiftY));
+            // 面のテクスチャがフレームより大きければ、フレームの部分だけを読む (U・V の面のテクスチャの幅は texture.W >> shiftX)
+            bool padded = texture.W > 0 && texture.H > 0;
+            gl.Uniform2f(_locChroma, (float)w / (padded ? texture.W : cw << shiftX), (float)h / (padded ? texture.H : ch << shiftY));
+            gl.Uniform2f(_locExtent, padded ? (float)w / texture.W : 1f, padded ? (float)h / texture.H : 1f);
             gl.Uniform2i(_locCsize, cw, ch);
             gl.Uniform1f(_locScale, scale);
             var textures = new[] { ty, tu, tv };
@@ -267,19 +301,43 @@ internal sealed unsafe class YuvTextures : IDisposable
         string? error = null;
         bool keep = false;
         D3D11FrameImport.Slot? d3dSlot = null;
+        bool d3dDirect = false;
+        (int W, int H) padded = default;
         try
         {
             uint ty, tu, tv;
             if (frame.Kind == HardwareFrameKinds.D3D11)
             {
-                // D3D11VA: 描画のデバイスと共有するテクスチャへ GPU の中で写して、面ごとに取り込む (NV12 か P010)
                 if (planar) { error = "D3D11VA のフレームが I420 です"; return Fail(); }
                 var (texture, slice) = frame.D3D11Texture;
                 if (frame.D3D11Device is not { } device) { error = "D3D11VA のデバイスが分かりません"; return Fail(); }
-                d3dSlot = _d3d11!.Import(device, texture, slice, w, h, tenBit, out error);
-                if (d3dSlot == null) return Fail();
-                for (int i = 0; i < 2; i++) { gl.BindTexture(GlFunctions.TEXTURE_2D, d3dSlot.Textures[i]); SetFilter(filter); }
-                ty = d3dSlot.Textures[0]; tu = tv = d3dSlot.Textures[1];
+                if (D3D11DirectError == null && device.Device == _d3d11!.Device && frame.D3D11ShaderReadable)
+                {
+                    // 描画と同じデバイスでデコードしたもの: デコーダの置き場を写さずに、そのまま面ごとに取り込む (設計書 22.74)。
+                    // 取り込めなければ、このあとはこれまでどおり共有のテクスチャへ写して取り込む (同じデバイスでも写せる)
+                    var direct = new IntPtr[2];
+                    if (_d3d11.ImportDirect(texture, slice, _imported, direct, out var directError))
+                    {
+                        images = direct;
+                        d3dDirect = true;
+                        padded = frame.D3D11TextureSize;
+                    }
+                    else D3D11DirectError = directError;
+                }
+                if (d3dDirect)
+                {
+                    for (int i = 0; i < 2; i++) { gl.BindTexture(GlFunctions.TEXTURE_2D, _imported[i]); SetFilter(filter); }
+                    ty = _imported[0]; tu = tv = _imported[1];
+                    D3D11DirectFrames++;
+                }
+                else
+                {
+                    // 別のデバイスでデコードしたもの: 描画のデバイスと共有するテクスチャへ GPU の中で写して、面ごとに取り込む (NV12 か P010)
+                    d3dSlot = _d3d11.Import(device, texture, slice, w, h, tenBit, out error);
+                    if (d3dSlot == null) return Fail();
+                    for (int i = 0; i < 2; i++) { gl.BindTexture(GlFunctions.TEXTURE_2D, d3dSlot.Textures[i]); SetFilter(filter); }
+                    ty = d3dSlot.Textures[0]; tu = tv = d3dSlot.Textures[1];
+                }
             }
             else if (frame.Kind == HardwareFrameKinds.Vaapi)
             {
@@ -323,8 +381,8 @@ internal sealed unsafe class YuvTextures : IDisposable
                 if (r != 0) { error = $"CUDA から GL のテクスチャへ写せません (CUDA のエラー {r})"; return Fail(); }
                 ty = _planes[0]; tu = tv = _planes[1];
             }
-            if (!Draw(output, w, h, ow, oh, cw, ch, 1, 1, frame.FullRange, mode, scale, ty, tu, tv)) { error = "変換の描画先を作れません"; return Fail(); }
-            if (frame.Kind == HardwareFrameKinds.Vaapi)
+            if (!Draw(output, w, h, ow, oh, cw, ch, 1, 1, frame.FullRange, mode, scale, ty, tu, tv, padded)) { error = "変換の描画先を作れません"; return Fail(); }
+            if (frame.Kind == HardwareFrameKinds.Vaapi || d3dDirect)
             {
                 // デコーダの置き場を GPU が読み終えるまで持っておく
                 var fence = gl.FenceSync(GlFunctions.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -342,7 +400,7 @@ internal sealed unsafe class YuvTextures : IDisposable
             if (d3dSlot != null) _d3d11!.Done(d3dSlot);
             if (!keep)
             {
-                foreach (var img in images) _dmaBuf?.Destroy(img);
+                DestroyImages(frame, images);
                 frame.Dispose();
             }
             _gpu.Context.ResetContext();
@@ -388,9 +446,17 @@ internal sealed unsafe class YuvTextures : IDisposable
                 _gl.DeleteSync(item.Fence);
             }
             _inUse.Dequeue();
-            foreach (var img in item.Images) _dmaBuf?.Destroy(img);
+            DestroyImages(item.Frame, item.Images);
             item.Frame.Dispose();
         }
+    }
+
+    /// <summary>取り込んだ EGL の画像を消す (VAAPI は DMA-BUF、D3D11VA は Direct3D 11 のテクスチャから作ったもの)。</summary>
+    private void DestroyImages(HardwareFrame frame, IntPtr[] images)
+    {
+        if (images.Length == 0) return;
+        if (frame.Kind == HardwareFrameKinds.D3D11) _d3d11?.DestroyImages(images);
+        else foreach (var img in images) _dmaBuf?.Destroy(img);
     }
 
     /// <summary>BT.601 の YUV → RGB (値は 0〜1)。列ごとに並べる (GL の mat3)。</summary>

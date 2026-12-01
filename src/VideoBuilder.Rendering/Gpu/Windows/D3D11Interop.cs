@@ -9,7 +9,7 @@ namespace VideoBuilder.Rendering;
 internal static unsafe class D3D11
 {
     public const uint DXGI_FORMAT_R8G8B8A8_UNORM = 28, DXGI_FORMAT_NV12 = 103, DXGI_FORMAT_P010 = 104;
-    public const uint BIND_SHADER_RESOURCE = 0x8, BIND_RENDER_TARGET = 0x20;
+    public const uint BIND_SHADER_RESOURCE = 0x8, BIND_RENDER_TARGET = 0x20, BIND_DECODER = 0x200;
     public const uint MISC_SHARED_KEYEDMUTEX = 0x100;
     public const uint USAGE_DEFAULT = 0, USAGE_STAGING = 3;
     public const uint CPU_ACCESS_READ = 0x20000, CPU_ACCESS_WRITE = 0x10000;
@@ -125,6 +125,31 @@ internal static unsafe class D3D11
 
     /// <summary>IDXGIKeyedMutex::ReleaseSync (9)。</summary>
     public static void ReleaseSync(IntPtr mutex, ulong key) => ((delegate* unmanaged[Stdcall]<IntPtr, ulong, int>)Vtbl(mutex)[9])(mutex, key);
+
+    /// <summary>
+    /// デコーダの置き場 (NV12・P010 のテクスチャの配列) を、シェーダから読めるように作れるか (設計書 22.74)。作れれば null、作れなければ理由。
+    /// 実際に小さな置き場を作ってみる。形式ごとに、デコーダの置き場そのものを作れない (この形式はデコードできない) なら、読めるかは問わない。
+    /// </summary>
+    public static string? DecoderOutputReadableError(IntPtr device)
+    {
+        foreach (var (format, name) in new[] { (DXGI_FORMAT_NV12, "NV12"), (DXGI_FORMAT_P010, "P010") })
+        {
+            if (!TryCreate(BIND_DECODER)) continue;
+            if (!TryCreate(BIND_DECODER | BIND_SHADER_RESOURCE)) return $"デコーダの置き場 ({name}) をシェーダから読めるように作れません";
+
+            bool TryCreate(uint bind)
+            {
+                var desc = new Texture2DDesc
+                {
+                    Width = 64, Height = 64, MipLevels = 1, ArraySize = 2, Format = format, SampleCount = 1, Usage = USAGE_DEFAULT, BindFlags = bind,
+                };
+                if (CreateTexture2D(device, desc, null, out var t) < 0) return false;
+                Release(t);
+                return true;
+            }
+        }
+        return null;
+    }
 
     /// <summary>
     /// デバイスの即時のコンテキストを、複数のスレッドから使えるようにする (ID3D10Multithread::SetMultithreadProtected (5))。
@@ -279,6 +304,59 @@ internal sealed unsafe class D3D11FrameImport : IDisposable
         if (!D3D11.AcquireSync(slot.OpenedMutex, 1, AcquireTimeoutMs)) { error = "共有のテクスチャの鍵を取れません (描画側)"; return null; }
         slot.HeldForDrawing = true;
         return slot;
+    }
+
+    /// <summary>描画の Direct3D 11 のデバイス (ANGLE のもの)。</summary>
+    public IntPtr Device => _egl.Device;
+
+    /// <summary>
+    /// 描画と同じデバイスでデコードしたフレーム (<see cref="D3D11DecoderDevice"/>。置き場はシェーダから読める) を、写さずに面ごとに取り込む (設計書 22.74)。
+    /// texture の slice 番目 (NV12 か P010) の Y と U・V の面を EGL の画像にして、textures (Y・UV の GL のテクスチャ。0 なら作る) に結び付ける。
+    /// 取り込んだテクスチャの大きさは置き場の大きさ (フレームより大きいことがある)。
+    /// images は GPU が読み終えるまで持ち、<see cref="DestroyImages"/> で消す。デコーダの置き場も、それまで使い回させない (フレームを持っておく)。
+    /// 同じデバイスなので、デコーダの命令と描画の命令は即時のコンテキストで順に実行され、鍵での受け渡しは要らない。
+    /// できなければ false (error に理由。作った画像は消す)。
+    /// </summary>
+    public bool ImportDirect(IntPtr texture, int slice, uint[] textures, IntPtr[] images, out string? error)
+    {
+        error = null;
+        var gl = _gl;
+        for (int i = 0; i < 2; i++)
+        {
+            images[i] = _egl.Import(texture, i, slice);
+            if (images[i] == IntPtr.Zero)
+            {
+                error = $"デコーダの置き場を EGL に取り込めません (面 {i}, 0x{EglApi.GetError():X4})";
+                DestroyImages(images);
+                return false;
+            }
+            if (textures[i] == 0) textures[i] = gl.GenTexture();
+            gl.GetError();
+            gl.BindTexture(GlFunctions.TEXTURE_2D, textures[i]);
+            _egl.BindToTexture(images[i]);
+            // ミップマップがないので、既定の縮小の補間 (NEAREST_MIPMAP_LINEAR) のままだと不完全なテクスチャになる
+            gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MIN_FILTER, GlFunctions.NEAREST);
+            gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MAG_FILTER, GlFunctions.NEAREST);
+            if (gl.GetError() is var e and not 0)
+            {
+                error = $"取り込んだデコーダの置き場をテクスチャにできません (0x{e:X4})";
+                gl.BindTexture(GlFunctions.TEXTURE_2D, 0);
+                DestroyImages(images);
+                return false;
+            }
+        }
+        gl.BindTexture(GlFunctions.TEXTURE_2D, 0);
+        return true;
+    }
+
+    /// <summary><see cref="ImportDirect"/> で作った画像を消す。</summary>
+    public void DestroyImages(IntPtr[] images)
+    {
+        for (int i = 0; i < images.Length; i++)
+        {
+            _egl.Destroy(images[i]);
+            images[i] = IntPtr.Zero;
+        }
     }
 
     /// <summary>描き終えた。GPU に命令を渡し、鍵 0 でデコーダ側に返す。</summary>

@@ -53,6 +53,8 @@ public sealed unsafe class VideoReader : IDisposable
     // キーフレームだけをデコードした (GetFrameNear) あとは、参照するフレームが欠けているので、次は必ずシークし直す
     private bool _skippedFrames;
     private readonly bool _allowHardware = true;
+    // Windows: D3D11VA を開くときに使う描画のデバイス (設計書 22.74。null なら共有のデバイス)
+    private readonly D3D11DecoderDevice? _d3d11Device;
     // 変換済みフレーム (BGRA) の置き場を最大 3 つ持ち、変換のたびに、押さえられていない・今のものでない置き場を使う
     // (いちばん前に使ったもの)。直前に返したフレームは、もう 1 回変換するまで書き換わらない (先読みしている間も前のフレームを描ける)。
     // 3 つ目は、2 つが押さえられているとき (2 フレーム先まで先読みするとき。設計書 22.61) だけ確保する。
@@ -216,9 +218,13 @@ public sealed unsafe class VideoReader : IDisposable
     /// 少しだけ取り出すときは、GPU のデコーダを開く時間とメモリへ写す時間の方が長くなるので使わない。
     /// このときは、参照されないフレームのデブロッキングも省く (小さな絵では見分けられず、後のフレームにも響かない)。
     /// </param>
-    public VideoReader(string path, bool absoluteTime, bool allowHardware)
+    /// <param name="d3d11Device">
+    /// Windows: D3D11VA でデコードするときに使う描画のデバイス (設計書 22.74)。null なら共有のデバイスで開く。
+    /// </param>
+    public VideoReader(string path, bool absoluteTime, bool allowHardware, D3D11DecoderDevice? d3d11Device = null)
     {
         _allowHardware = allowHardware;
+        _d3d11Device = d3d11Device;
         if (!FFmpegLoader.EnsureLoaded()) throw new InvalidOperationException(FFmpegLoader.Error);
         Path = path;
         AVFormatContext* fmt = null;
@@ -285,7 +291,7 @@ public sealed unsafe class VideoReader : IDisposable
             return true;
         }
         // GPU 上のフレームを置き場 (最大 3 つ) と GPU での変換の途中で持つので、デコーダの置き場を多めに用意する
-        var ctx = HardwareDecoding.Open(_codec, st, out var format, out var name, out var error, extraFrames: 5);
+        var ctx = HardwareDecoding.Open(_codec, st, out var format, out var name, out var error, extraFrames: 5, d3d11: _d3d11Device);
         if (ctx == null) { HardwareError = error; return false; }
         _dec = ctx;
         _hardware = true;
