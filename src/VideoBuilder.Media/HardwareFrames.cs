@@ -22,6 +22,11 @@ public enum HardwareFrameKinds
     /// GPU の中で写して ANGLE で取り込み、エンコーダのものは ANGLE で面へ直接描く (設計書 22.65)。
     /// </summary>
     D3D11 = 8,
+    /// <summary>
+    /// Direct3D 12 (D3D12VA のデコード) のフレーム。置き場は共有できる (D3D12_HEAP_FLAG_SHARED) ように作り、描画の Direct3D 11 のデバイスで開いて
+    /// ANGLE で取り込む (設計書 22.76)。
+    /// </summary>
+    D3D12 = 16,
 }
 
 /// <summary>GPU 上のフレームの面の並び (設計書 22.58・22.62)。</summary>
@@ -121,8 +126,89 @@ public sealed unsafe class HardwareFrame : IDisposable
             AVPixelFormat.AV_PIX_FMT_VAAPI => HardwareFrameKinds.Vaapi,
             AVPixelFormat.AV_PIX_FMT_CUDA => HardwareFrameKinds.Cuda,
             AVPixelFormat.AV_PIX_FMT_D3D11 => HardwareFrameKinds.D3D11,
+            // D3D12VA は、置き場を共有できるように作れたときだけ (HardwareDecoding が試して決める)
+            AVPixelFormat.AV_PIX_FMT_D3D12 when D3D12Shared(frame) => HardwareFrameKinds.D3D12,
             _ => HardwareFrameKinds.None,
         };
+    }
+
+    // ---------------- Direct3D 12 ----------------
+
+    /// <summary>D3D12VA のフレームの置き場が、共有できるように (D3D12_HEAP_FLAG_SHARED) 作られているか。</summary>
+    private static bool D3D12Shared(AVFrame* frame)
+    {
+        if (frame->hw_frames_ctx == null) return false;
+        var fc = (AVHWFramesContext*)frame->hw_frames_ctx->data;
+        return (((AVD3D12VAFramesContextLayout*)fc->hwctx)->HeapFlags & D3D12.HEAP_FLAG_SHARED) != 0;
+    }
+
+    /// <summary>
+    /// Direct3D 12 のフレームのテクスチャ (ID3D12Resource) と、その中の番号 (subresource。1 枚ずつなら 0)。
+    /// テクスチャは、このフレームを Dispose するまで使える。
+    /// </summary>
+    public (IntPtr Texture, int Subresource) D3D12Texture
+    {
+        get
+        {
+            if (Kind != HardwareFrameKinds.D3D12 || _frame == null) return default;
+            var f = (AVD3D12VAFrameLayout*)_frame->data[0];
+            return f == null ? default : (f->Texture, f->SubresourceIndex);
+        }
+    }
+
+    /// <summary>
+    /// Direct3D 12 のフレームのテクスチャの共有のハンドル (NT のハンドル。呼び出し側が CloseHandle する)。作れなければ IntPtr.Zero (error に理由)。
+    /// </summary>
+    public IntPtr CreateD3D12SharedHandle(out string? error)
+    {
+        error = null;
+        var (texture, _) = D3D12Texture;
+        if (texture == IntPtr.Zero || _frame->hw_frames_ctx == null) { error = "Direct3D 12 のフレームではありません"; return IntPtr.Zero; }
+        var fc = (AVHWFramesContext*)_frame->hw_frames_ctx->data;
+        var device = ((AVD3D12VADeviceContextLayout*)fc->device_ctx->hwctx)->Device;
+        int hr = D3D12.CreateSharedHandle(device, texture, out var handle);
+        if (hr < 0) { error = $"Direct3D 12 のテクスチャの共有のハンドルを作れません (0x{hr:X8})"; return IntPtr.Zero; }
+        return handle;
+    }
+
+    /// <summary>
+    /// Direct3D 12 のフレームのデコードが GPU で終わるまで待つ (フレームのフェンス)。描画のデバイス (Direct3D 11) からは、
+    /// デコーダのフェンスを GPU の上で待てない (共有のフェンスではない) ので、CPU で待つ。待てなければ false。
+    /// </summary>
+    public bool WaitD3D12Decoded()
+    {
+        if (Kind != HardwareFrameKinds.D3D12 || _frame == null) return false;
+        var f = (AVD3D12VAFrameLayout*)_frame->data[0];
+        if (f == null || f->Fence == IntPtr.Zero) return false;
+        if (D3D12.FenceCompletedValue(f->Fence) >= f->FenceValue) return true;
+        // イベントを渡さなければ、終わるまでこの呼び出しが戻らない
+        return D3D12.FenceSetEventOnCompletion(f->Fence, f->FenceValue, IntPtr.Zero) >= 0;
+    }
+
+    // libavutil/hwcontext_d3d12va.h の構造体 (FFmpeg.AutoGen にはない)
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AVD3D12VADeviceContextLayout
+    {
+        public IntPtr Device, VideoDevice, Lock, Unlock, LockCtx;
+        public int ResourceFlags, HeapFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AVD3D12VAFramesContextLayout
+    {
+        public int Format, ResourceFlags, HeapFlags;
+        public IntPtr TextureArray;
+        public int Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AVD3D12VAFrameLayout
+    {
+        public IntPtr Texture;
+        public int SubresourceIndex;
+        public IntPtr Fence, Event;
+        public ulong FenceValue;
+        public int Flags;
     }
 
     // ---------------- Direct3D 11 ----------------
@@ -149,13 +235,13 @@ public sealed unsafe class HardwareFrame : IDisposable
     }
 
     /// <summary>
-    /// Direct3D 11 のフレームのテクスチャ (置き場) の大きさ。デコーダの置き場は 16 などの倍数に切り上げてあるので、フレームより大きいことがある。
+    /// Direct3D 11・12 のフレームのテクスチャ (置き場) の大きさ。デコーダの置き場は 16 などの倍数に切り上げてあるので、フレームより大きいことがある。
     /// </summary>
-    public (int Width, int Height) D3D11TextureSize
+    public (int Width, int Height) GpuTextureSize
     {
         get
         {
-            if (Kind != HardwareFrameKinds.D3D11 || _frame == null || _frame->hw_frames_ctx == null) return default;
+            if (Kind is not (HardwareFrameKinds.D3D11 or HardwareFrameKinds.D3D12) || _frame == null || _frame->hw_frames_ctx == null) return default;
             var fc = (AVHWFramesContext*)_frame->hw_frames_ctx->data;
             return (fc->width, fc->height);
         }

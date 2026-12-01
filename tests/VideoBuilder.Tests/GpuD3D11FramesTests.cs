@@ -172,6 +172,145 @@ public unsafe class GpuD3D11FramesTests
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("d3d12.dll")]
+    private static extern int D3D12CreateDevice(IntPtr adapter, int minimumFeatureLevel, Guid* riid, IntPtr* device);
+
+    /// <summary>Direct3D 11 のデバイスの DXGI のアダプタ (IDXGIDevice::GetAdapter)。使い終えたら Release。</summary>
+    private static IntPtr AdapterOf(IntPtr d3d11Device)
+    {
+        if (D3D11.QueryInterface(d3d11Device, new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c"), out var dxgiDevice) < 0) return IntPtr.Zero;
+        try
+        {
+            IntPtr adapter;
+            int hr = ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)(*(IntPtr**)dxgiDevice)[7])(dxgiDevice, &adapter);
+            return hr < 0 ? IntPtr.Zero : adapter;
+        }
+        finally { D3D11.Release(dxgiDevice); }
+    }
+
+    /// <summary>
+    /// D3D12VA のフレーム (設計書 22.76) の代わり: 描画と同じアダプタの Direct3D 12 のデバイスに、共有できる大きめの NV12 のテクスチャを作り、
+    /// 描画のデバイスで開いて (OpenD3D12) 模様を書き込み、写さずに取り込んで RGBA にする。
+    /// フレームの大きさちょうどの面のテクスチャを変換したものと、画素まで同じになること。同じテクスチャは 2 回目から開き直さないこと。
+    /// </summary>
+    [Fact]
+    public void Gpu_d3d12_frames_are_opened_on_the_drawing_device_and_imported_without_copying()
+    {
+        using var gpu = OpenGpu();
+        if (gpu == null || !OperatingSystem.IsWindows()) return;
+        gpu.MakeCurrent();
+        var gl = gpu.Gl!;
+        IntPtr adapter = AdapterOf(gpu.D3DDevice), d3d12 = IntPtr.Zero, resource = IntPtr.Zero, context = IntPtr.Zero, pattern = IntPtr.Zero;
+        var iid = new Guid("189819f1-1db6-4b57-be54-1821339b85f7");   // ID3D12Device
+        int created;
+        try { IntPtr dev; created = D3D12CreateDevice(adapter, 0xb000 /* 11_0 */, &iid, &dev); d3d12 = created < 0 ? IntPtr.Zero : dev; }
+        catch (DllNotFoundException) { created = -1; }
+        finally { D3D11.Release(adapter); }
+        if (created < 0)
+        {
+            Assert.False(GpuSelectionTests.GpuRequired && OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("VB_REQUIRE_D3D12") == "1", $"Direct3D 12 のデバイスを作れません (0x{created:X8})");
+            Console.WriteLine($"d3d12: デバイスを作れないので確かめない (0x{created:X8})");
+            return;
+        }
+        Console.WriteLine($"d3d12 shared NV12: {D3D12.SharedNv12Error(d3d12) ?? "ok"}");
+        using var import = D3D11FrameImport.Create(gpu, out var error);
+        Assert.True(import != null, error);
+        using var yuv = YuvTextures.Create(gpu, out error);
+        Assert.True(yuv != null, error);
+
+        const int fw = 62, fh = 34, tw = 80, th = 48;
+        var frame = Pattern(fw, fh, 9);
+        var data = new byte[tw * th + tw * (th / 2)];
+        Array.Fill(data, (byte)255);
+        for (int r = 0; r < fh; r++) Array.Copy(frame.Y, r * fw, data, r * tw, fw);
+        for (int r = 0; r < fh / 2; r++) Array.Copy(frame.UV, r * fw, data, tw * th + r * tw, fw);
+        var textures = new uint[2];
+        var images = new IntPtr[2];
+        uint refY = 0, refUv = 0;
+        try
+        {
+            var heap = new D3D12.HeapProperties { Type = D3D12.HEAP_TYPE_DEFAULT };
+            var desc = new D3D12.ResourceDesc
+            {
+                Dimension = D3D12.RESOURCE_DIMENSION_TEXTURE2D, Width = tw, Height = th, DepthOrArraySize = 1, MipLevels = 1,
+                Format = D3D12.DXGI_FORMAT_NV12, SampleCount = 1,
+            };
+            int hr = D3D12.CreateCommittedResource(d3d12, heap, D3D12.HEAP_FLAG_SHARED, desc, D3D12.RESOURCE_STATE_COMMON, out resource);
+            Assert.True(hr >= 0, $"共有できる NV12 のテクスチャを作れません (0x{hr:X8})");
+
+            int handles = 0;
+            (IntPtr, string?) Handle()
+            {
+                handles++;
+                int r = D3D12.CreateSharedHandle(d3d12, resource, out var h);
+                return (h, r < 0 ? $"0x{r:X8}" : null);
+            }
+            var opened = import!.OpenD3D12(resource, Handle, out error);
+            Assert.True(opened != IntPtr.Zero, error);
+            Assert.Equal(opened, import.OpenD3D12(resource, Handle, out _));
+            Assert.Equal(1, handles);
+
+            // デコーダの代わりに、描画のデバイスで模様を書き込む
+            fixed (byte* p = data)
+            {
+                var initial = new D3D11.SubresourceData { SysMem = p, SysMemPitch = tw };
+                var d11 = new D3D11.Texture2DDesc
+                {
+                    Width = tw, Height = th, MipLevels = 1, ArraySize = 1, Format = D3D11.DXGI_FORMAT_NV12, SampleCount = 1, Usage = D3D11.USAGE_DEFAULT,
+                    BindFlags = D3D11.BIND_SHADER_RESOURCE,
+                };
+                hr = D3D11.CreateTexture2D(gpu.D3DDevice, d11, &initial, out pattern);
+                Assert.True(hr >= 0, $"NV12 のテクスチャを作れません (0x{hr:X8})");
+            }
+            context = D3D11.GetImmediateContext(gpu.D3DDevice);
+            D3D11.CopySubresourceRegion(context, opened, 0, pattern, 0, null);
+            D3D11.Flush(context);
+
+            Assert.True(import.ImportDirect(opened, 0, textures, images, out error), error);
+            using var direct = yuv!.ConvertNv12PlanesForTest(textures[0], textures[1], fw, fh, 1, (tw, th));
+            Assert.NotNull(direct);
+
+            gl.PixelStorei(GlFunctions.UNPACK_ALIGNMENT, 1);
+            refY = gl.GenTexture();
+            gl.BindTexture(GlFunctions.TEXTURE_2D, refY);
+            fixed (byte* p = frame.Y) gl.TexImage2D(GlFunctions.TEXTURE_2D, 0, (int)GlFunctions.R8, fw, fh, 0, GlFunctions.RED, GlFunctions.UNSIGNED_BYTE, p);
+            refUv = gl.GenTexture();
+            gl.BindTexture(GlFunctions.TEXTURE_2D, refUv);
+            fixed (byte* p = frame.UV) gl.TexImage2D(GlFunctions.TEXTURE_2D, 0, (int)GlFunctions.RG8, fw / 2, fh / 2, 0, GlFunctions.RG, GlFunctions.UNSIGNED_BYTE, p);
+            foreach (var t in new[] { refY, refUv })
+            {
+                gl.BindTexture(GlFunctions.TEXTURE_2D, t);
+                gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MIN_FILTER, GlFunctions.NEAREST);
+                gl.TexParameteri(GlFunctions.TEXTURE_2D, GlFunctions.TEXTURE_MAG_FILTER, GlFunctions.NEAREST);
+            }
+            gl.BindTexture(GlFunctions.TEXTURE_2D, 0);
+            gpu.Context.ResetContext();
+            using var expected = yuv.ConvertNv12PlanesForTest(refY, refUv, fw, fh, 1);
+            Assert.NotNull(expected);
+
+            using var a = new SKBitmap(new SKImageInfo(fw, fh, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var b = new SKBitmap(new SKImageInfo(fw, fh, SKColorType.Rgba8888, SKAlphaType.Premul));
+            Assert.True(direct!.ReadPixels(a.Info, a.GetPixels(), a.RowBytes, 0, 0));
+            Assert.True(expected!.ReadPixels(b.Info, b.GetPixels(), b.RowBytes, 0, 0));
+            var got = a.Bytes;
+            var want = b.Bytes;
+            for (int i = 0; i < want.Length; i++)
+                Assert.True(got[i] == want[i], $"画素 ({i / 4 % fw}, {i / 4 / fw}) の {i % 4}: {got[i]} != {want[i]}");
+        }
+        finally
+        {
+            gpu.MakeCurrent();
+            import?.DestroyImages(images);
+            foreach (var t in textures.Concat(new[] { refY, refUv })) if (t != 0) gl.DeleteTexture(t);
+            import?.Dispose();
+            D3D11.Release(pattern);
+            D3D11.Release(context);
+            D3D12.Release(resource);
+            D3D12.Release(d3d12);
+            gpu.Context.ResetContext();
+        }
+    }
+
     /// <summary>
     /// 描画と同じデバイスでデコードしたフレーム (設計書 22.74) の代わり: 描画のデバイスに、置き場のように大きめ (16 の倍数) の
     /// NV12 のテクスチャの配列 (シェーダから読める) を作り、写さずに取り込んで RGBA にする。

@@ -96,6 +96,9 @@ internal sealed unsafe class YuvTextures : IDisposable
     /// <summary>GPU 上のまま取り込んで変換した回数 (計測・テスト用)。</summary>
     public long HardwareConverted { get; private set; }
 
+    /// <summary>D3D12VA のフレームを、メモリへ写さずに取り込んだ回数 (計測・テスト用。設計書 22.76)。</summary>
+    public long D3D12Frames { get; private set; }
+
     /// <summary>D3D11VA のフレームを、デコーダの置き場から写さずにそのまま取り込んだ回数 (計測・テスト用。設計書 22.74)。</summary>
     public long D3D11DirectFrames { get; private set; }
     /// <summary>描画と同じデバイスでデコードしたフレームを、写さずに取り込めなかったとき、その理由 (このあとは写して取り込む)。</summary>
@@ -134,7 +137,8 @@ internal sealed unsafe class YuvTextures : IDisposable
             if (OperatingSystem.IsWindows())
             {
                 _d3d11 = D3D11FrameImport.Create(gpu, out var d3dError);
-                if (_d3d11 != null) HardwareKinds |= HardwareFrameKinds.D3D11; else errors.Add("D3D11VA: " + d3dError);
+                // D3D12VA のフレームも、共有できれば描画のデバイスで開いて同じように取り込む (設計書 22.76)
+                if (_d3d11 != null) HardwareKinds |= HardwareFrameKinds.D3D11 | HardwareFrameKinds.D3D12; else errors.Add("D3D11VA: " + d3dError);
             }
             // 10 ビット (P010) は 16 ビットのテクスチャ (R16・RG16) で読む (設計書 22.62)
             if (Environment.GetEnvironmentVariable("VIDEO_BUILDER_GPU_FRAMES_10BIT") == "0") errors.Add("10 ビット: VIDEO_BUILDER_GPU_FRAMES_10BIT=0");
@@ -323,7 +327,7 @@ internal sealed unsafe class YuvTextures : IDisposable
                     {
                         images = direct;
                         d3dDirect = true;
-                        padded = frame.D3D11TextureSize;
+                        padded = frame.GpuTextureSize;
                     }
                     else D3D11DirectError = directError;
                 }
@@ -341,6 +345,26 @@ internal sealed unsafe class YuvTextures : IDisposable
                     for (int i = 0; i < 2; i++) { gl.BindTexture(GlFunctions.TEXTURE_2D, d3dSlot.Textures[i]); SetFilter(filter); }
                     ty = d3dSlot.Textures[0]; tu = tv = d3dSlot.Textures[1];
                 }
+            }
+            else if (frame.Kind == HardwareFrameKinds.D3D12)
+            {
+                // D3D12VA: 共有できるように作った置き場を、描画のデバイス (Direct3D 11) で開いて、写さずに面ごとに取り込む (設計書 22.76)
+                if (planar) { error = "D3D12VA のフレームが I420 です"; return Fail(); }
+                // デコーダのフェンスは共有していないので、デコードが GPU で終わるのを CPU で待ってから読む
+                if (!frame.WaitD3D12Decoded()) { error = "D3D12VA のデコードの終わりを待てません"; return Fail(); }
+                var (resource, subresource) = frame.D3D12Texture;
+                var d3d11 = _d3d11!;
+                var opened = d3d11.OpenD3D12(resource, () => (frame.CreateD3D12SharedHandle(out var e), e), out error);
+                if (opened == IntPtr.Zero) return Fail();
+                var direct = new IntPtr[2];
+                // 置き場が 1 枚ずつ (FFmpeg の既定) なら subresource は 0。テクスチャの配列なら、その位置
+                if (!d3d11.ImportDirect(opened, subresource, _imported, direct, out error)) return Fail();
+                images = direct;
+                d3dDirect = true;
+                padded = frame.GpuTextureSize;
+                for (int i = 0; i < 2; i++) { gl.BindTexture(GlFunctions.TEXTURE_2D, _imported[i]); SetFilter(filter); }
+                ty = _imported[0]; tu = tv = _imported[1];
+                D3D12Frames++;
             }
             else if (frame.Kind == HardwareFrameKinds.Vaapi)
             {
@@ -417,7 +441,7 @@ internal sealed unsafe class YuvTextures : IDisposable
             ReturnOutput(output, ow, oh);
             // 10 ビットだけの失敗 (16 ビットの形式を取り込めないなど) なら、8 ビットはこれまでどおり使う
             HardwareKinds &= tenBit ? ~HardwareFrameKinds.TenBit : ~(frame.Kind);
-            if ((HardwareKinds & (HardwareFrameKinds.Vaapi | HardwareFrameKinds.Cuda | HardwareFrameKinds.D3D11)) == 0) HardwareKinds = HardwareFrameKinds.None;
+            if ((HardwareKinds & (HardwareFrameKinds.Vaapi | HardwareFrameKinds.Cuda | HardwareFrameKinds.D3D11 | HardwareFrameKinds.D3D12)) == 0) HardwareKinds = HardwareFrameKinds.None;
             HardwareError = (tenBit ? "10 ビット: " : "") + error;
             return null;
         }
@@ -458,7 +482,7 @@ internal sealed unsafe class YuvTextures : IDisposable
     private void DestroyImages(HardwareFrame frame, IntPtr[] images)
     {
         if (images.Length == 0) return;
-        if (frame.Kind == HardwareFrameKinds.D3D11) _d3d11?.DestroyImages(images);
+        if (frame.Kind is HardwareFrameKinds.D3D11 or HardwareFrameKinds.D3D12) _d3d11?.DestroyImages(images);
         else foreach (var img in images) _dmaBuf?.Destroy(img);
     }
 
