@@ -44,7 +44,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Install codec libraries
         # file・desktop-file-utils は appimagetool が使う
-        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libffmpeg-nvenc-dev libva-dev libdrm-dev patchelf file desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libffmpeg-nvenc-dev libva-dev libdrm-dev patchelf file desktop-file-utils xvfb
       - name: Build FFmpeg
         # prefix は appimage/build.sh と同じ場所にして、AppImage を作るときに使い回す
         run: packaging/ffmpeg/build.sh --prefix "artifacts/ffmpeg/$RID" --bundle "artifacts/ffmpeg-bundle/$RID"
@@ -76,6 +76,14 @@ jobs:
         run: |
           packaging/publish-all.sh "$RID"
           tar -C artifacts/publish -czf "artifacts/video-builder-$RID.tar.gz" --transform "s|^$RID|video-builder|" "$RID"
+      - name: Check that the published app starts
+        # Composite の ReadyToRun で発行したものが起動できること (仮想の X サーバーの上で、ウィンドウを出すまで)。
+        # 起動にかかった時間も記録する (設計書 22.78。1 回目はファイルの読み込みを含む)
+        run: |
+          for i in 1 2 3; do
+            timeout 120 xvfb-run -a "artifacts/publish/$RID/video-builder" --startup-time | tee -a "$RUNNER_TEMP/startup.txt"
+          done
+          [ "$(grep -c '^startup:' "$RUNNER_TEMP/startup.txt")" -eq 3 ]
       - uses: actions/upload-artifact@v4
         with:
           name: video-builder-${{ env.RID }}
@@ -227,6 +235,25 @@ jobs:
           dotnet test tests/VideoBuilder.Tests --filter "$env:SMOKE_TESTS"
       - name: Publish
         run: packaging/publish-all.sh "$RID"
+      - name: Measure startup time (ReadyToRun and Composite)
+        # 測るだけ (失敗しても止めない)。Windows では Composite の ReadyToRun を勧められていないので、配布物はふつうの ReadyToRun のまま。
+        # 比べるために Composite でも発行して、どちらも 3 回ずつ起動して時間を出す (設計書 22.78)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          function Measure-Startup($dir) {
+            $out = New-TemporaryFile
+            $p = Start-Process "$dir/video-builder.exe" -ArgumentList '--startup-time' -RedirectStandardOutput $out -PassThru
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "${dir}: 起動が終わりません" }
+            $line = Get-Content $out | Where-Object { $_ -like 'startup:*' }
+            if (-not $line) { throw "${dir}: startup の行がありません" }
+            return $line
+          }
+          1..3 | ForEach-Object { "ReadyToRun: " + (Measure-Startup "artifacts/publish/$env:RID") }
+          dotnet publish src/VideoBuilder.App -c Release -r $env:RID --self-contained true -p:DebugType=none -p:PublishReadyToRun=true `
+            -p:PublishReadyToRunComposite=true -o artifacts/composite -v q -nologo
+          Copy-Item -Recurse "artifacts/publish/$env:RID/ffmpeg" artifacts/composite/ffmpeg -ErrorAction SilentlyContinue
+          1..3 | ForEach-Object { "Composite: " + (Measure-Startup "artifacts/composite") }
       - name: Check that the app and FFmpeg are built for this CPU
         # PE の Machine: x64 は 8664、ARM64 は aa64 (エミュレーションで動く x64 のものが混ざっていないこと)
         shell: pwsh

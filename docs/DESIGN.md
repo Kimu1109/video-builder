@@ -3483,3 +3483,26 @@ GPU で描けない (WARP・CPU 描画) ときや、GPU 版のないエフェク
 どちらも結果は 1 画素ずつの計算と同じ (内部の `simd` の引数で切り替え、テストで両方を比べる。不透明・半透明・透明が混ざる画像、4 で割り切れない幅、1 を超える係数・負の係数・はみ出す係数、負の強さ)。
 
 測った速さ (1080p の不透明な画像、x64 の 4 コア、Release。行ごとに複数スレッドで処理するので、メモリの帯域も含む): カラーマトリクス 1.5〜1.9 倍、アンシャープマスク 1.7〜1.9 倍。**ARM64 の実機では測っていない** (`PixelOpsTests.Simd_pixel_ops_speed` を Release で流すと出る)。
+
+### 22.78 起動を速くする (Linux は Composite の ReadyToRun)
+
+配布物は ReadyToRun (前もって機械語にしておく) で発行している (Linux・Windows)。.NET の Composite の ReadyToRun (`PublishReadyToRunComposite`) は、本体・ライブラリ・.NET (自己完結なので同梱するもの) をまとめて 1 つの機械語にする。アセンブリをまたぐ呼び出しやジェネリックの実体も前もって作られるので、起動時の JIT がさらに減る。
+
+測った起動の時間 (`video-builder --startup-time`。プロセスの開始からウィンドウを出すまで。Linux x64・4 コア、仮想の X サーバー、2 回目以降の 5 回):
+
+| 発行のしかた | 起動 | 大きさ |
+|---|---|---|
+| ReadyToRun なし | 約 1700 ms | 121 MB |
+| ReadyToRun (これまで) | 約 1000 ms (890〜1120) | 144 MB |
+| Composite の ReadyToRun | 約 730 ms (680〜800) | 179 MB |
+
+ランタイムの設定 (`TieredPGO`・`TC_QuickJitForLoops` など) を変えても、差は測り方のばらつきより小さかった。
+
+| 項目 | 内容 |
+|---|---|
+| Linux | tar.gz・Flatpak (`publish-all.sh`)・AppImage (`appimage/build.sh`) を Composite にする。配布物は 35 MB ほど大きくなる。プラグイン (VOICEVOX 連携など) は別に読み込むアセンブリなので Composite には入らないが、そのまま読み込める |
+| Windows | .NET の説明では、Composite は Linux の自己完結のアプリ (と、段階的なコンパイルを切るアプリ) に勧められていて、Windows は挙げられていない。そのため配布物は、これまでどおりのふつうの ReadyToRun。`package.yml` の `windows` の job で、ふつうの ReadyToRun と Composite の両方を 3 回ずつ起動して時間を出す (測るだけ。失敗しても止めない)。ARM64 の Windows (`windows-11-arm`) の値も出るので、速くて問題なく動くと分かれば、Windows も Composite にするかを決める |
+| macOS | ReadyToRun 自体を使っていない (これまでどおり) |
+| CI | `package.yml` の `linux` の job で、発行したもの (Composite) を仮想の X サーバーの上で 3 回起動し、ウィンドウを出すまで動くことと時間を確かめる |
+
+**ARM64 の実機では測っていない** (Linux の arm64 は CI のランナーの値が出る)。
