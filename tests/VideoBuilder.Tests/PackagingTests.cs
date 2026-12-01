@@ -60,9 +60,8 @@ public class PackagingTests
         var appImage = File.ReadAllText(Path.Combine(Root(), "packaging", "appimage", "build.sh"));
         var publishAll = File.ReadAllText(Path.Combine(Root(), "packaging", "publish-all.sh"));
         Assert.Contains("-p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true", appImage);
-        // Linux は Composite (起動が速い。設計書 22.78)。Windows は Composite を勧められていないので、ふつうの ReadyToRun
-        Assert.Matches(@"linux-\*\) +r2r=\(-p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true\)", publishAll);
-        Assert.Matches(@"win-\*\) +r2r=\(-p:PublishReadyToRun=true\)", publishAll);
+        // Linux・Windows とも Composite (起動が速い。設計書 22.78)
+        Assert.Matches(@"linux-\*\|win-\*\) r2r=\(-p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true\)", publishAll);
         Assert.Contains("${r2r[@]+\"${r2r[@]}\"}", publishAll);
     }
 
