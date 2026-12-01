@@ -238,6 +238,29 @@ public unsafe class GpuD3D11FramesTests
             int hr = D3D12.CreateCommittedResource(d3d12, heap, D3D12.HEAP_FLAG_SHARED, desc, D3D12.RESOURCE_STATE_COMMON, out resource);
             Assert.True(hr >= 0, $"共有できる NV12 のテクスチャを作れません (0x{hr:X8})");
 
+            // 調べる: 同じ D3D12 のデバイスの、ほかの形式・設定の共有のテクスチャを描画のデバイスで開けるか (開けない理由の切り分け)
+            foreach (var (format, flags, label) in new[] { (87, 0, "BGRA8"), (D3D12.DXGI_FORMAT_NV12, 0, "NV12"), (D3D12.DXGI_FORMAT_NV12, 0x2, "NV12+RT") })
+            {
+                var d = desc with { Format = format, Flags = flags };
+                int c = D3D12.CreateCommittedResource(d3d12, heap, D3D12.HEAP_FLAG_SHARED, d, D3D12.RESOURCE_STATE_COMMON, out var probe);
+                string result;
+                if (c < 0) result = $"作れない 0x{c:X8}";
+                else
+                {
+                    int sh = D3D12.CreateSharedHandle(d3d12, probe, out var ph);
+                    if (sh < 0) result = $"ハンドル 0x{sh:X8}";
+                    else
+                    {
+                        int o = D3D11.OpenSharedTexture1(gpu.D3DDevice, ph, out var t);
+                        D3D11.CloseHandle(ph);
+                        D3D11.Release(t);
+                        result = $"開く 0x{o:X8}";
+                    }
+                    D3D12.Release(probe);
+                }
+                Console.WriteLine($"d3d12 -> d3d11 {label}: {result}");
+            }
+
             int handles = 0;
             (IntPtr, string?) Handle()
             {
