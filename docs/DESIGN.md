@@ -3450,3 +3450,22 @@ ARM64 の PC は x64 のデスクトップより CPU が弱く、薄いノート
 | おすすめの構成 (`SetupAdvisor`) | 測っていちばん速いものが既定と同じなら、設定は空のまま (既定のまま)。違えば名前を入れる。ARM で x264 の方が速ければ `libx264` を入れて、既定 (Media Foundation) に戻されないようにする。以前は x264 を空で表していたので、x264 を選んだことと既定のままを区別できなかった。今の設定と比べるときは、空を既定のエンコーダに読み替える |
 
 確かめたこと: おすすめの構成の決め方 (ARM で Media Foundation が速いとき・x264 が速いとき・x264 からまた Media Foundation に戻るとき・Media Foundation が開けないとき) と、既定の決め方を、テストで確かめる (`SetupAdvisorTests`)。**実機 (Snapdragon X など) で、Media Foundation で書き出せることと速さは確かめていない** (22.51)。
+
+### 22.76 Windows: D3D12VA のフレームも写さずに取り込む
+
+D3D11VA の対応がない形式・ドライバでは、D3D12VA でデコードする (22.51)。以前は、D3D12VA のフレームを毎回メモリへ写して (`av_hwframe_transfer_data`)、CPU で色を変換し、GPU へ送り直していた。ハードウェアでデコードしても、1 フレームごとに GPU → メモリ → GPU の往復があった。
+
+| 項目 | 内容 |
+|---|---|
+| 置き場を共有できるように | 共有の D3D12VA のデバイスを作ったあと、`AVD3D12VADeviceContext.heap_flags` に `D3D12_HEAP_FLAG_SHARED` を入れる (FFmpeg はフレームの置き場を作るときにこれを写す)。ドライバによっては共有できる NV12 のテクスチャを作れず、付けるとデコードできなくなるので、先に小さなものを作って共有のハンドルも取ってみる (`D3D12.SharedNv12Error`)。だめなら付けず、これまでどおりメモリへ写す (`HardwareDecoding.D3D12SharingError`)。環境変数 `VIDEO_BUILDER_D3D12_SHARED=0` で付けない |
+| フレームの種類 | 共有できる置き場の `AV_PIX_FMT_D3D12` のフレームを `HardwareFrameKinds.D3D12` として、メモリへ写さずに持つ (`VideoReader.AcceptHardwareFrames`)。`YuvTextures` は D3D11VA のフレームを取り込めるとき、これも受け取る |
+| 描画のデバイスで開く | 置き場 (`ID3D12Resource`) の共有のハンドル (`CreateSharedHandle`) を、描画の Direct3D 11 のデバイスで開く (`ID3D11Device1::OpenSharedResource1`)。開いたものは置き場ごとに覚えて使い回す (`D3D11FrameImport.OpenD3D12`)。置き場の参照も持ち、デコーダが手放したあとに同じアドレスが別の置き場に使い回されても取り違えないようにする。32 を超えたら、こちらしか持っていない (デコーダを閉じた) ものを手放す |
+| 取り込み | 開いたテクスチャの Y と U・V の面を EGL の画像にして読む (22.74 の `ImportDirect` と同じ。置き場の余白の扱いも同じ) |
+| 待ち合わせ | デコーダのフェンス (`AVD3D12VAFrame.sync_ctx`) は共有していないので、描画のデバイスから GPU の上では待てない。取り込む前に、デコードが終わるのを CPU で待つ (`HardwareFrame.WaitD3D12Decoded`。終わっていればすぐ戻る)。描いたあとは GPU が読み終えるまで (フェンス) フレームを持ち、デコーダに置き場を使い回させない |
+| 使えないとき | 開けない (描画と違う GPU など)・取り込めないときは、D3D12VA の種類を外して、これまでどおりメモリへ写す (`MediaCache.GpuHardwareError`) |
+
+確かめたこと: CI (`windows-gpu`。WARP、FFmpeg なし) の WARP では、Direct3D 12 の共有のテクスチャを Direct3D 11 のデバイスで開けない (NV12 だけでなく RGBA も、アダプタを指定して作った Direct3D 11 のデバイスでも `E_INVALIDARG`。アダプタの LUID は同じ)。そのため CI では次の 2 つに分けて確かめる (`GpuD3D11FramesTests`)。
+- Direct3D 12 に関係しないところ: NT のハンドルで共有した NV12 (Direct3D 11 で作る) を `OpenD3D12` で描画のデバイスで開き (2 回目は開き直さない)、模様を書き込んで写さずに取り込んだ絵が、ちょうどの大きさの面から作った絵と画素まで同じこと。開いている間は元のテクスチャの参照を持ち、手放すと元に戻ること
+- Direct3D 12 から開くところ: 実際に Direct3D 12 の共有の NV12 を開いて同じように確かめる。ただし、その環境で Direct3D 12 と 11 の間で RGBA のテクスチャも受け渡せない (WARP) ときは確かめない
+
+**Direct3D 12 から Direct3D 11 へ開くところは、どこでも確かめられていない** (実機と、実際の D3D12VA のデコーダ (FFmpeg) でも)。開けないときは、D3D12VA の種類を外してメモリへ写す経路に戻るので、表示が壊れることはない。デコーダのフェンスで待つところも、CI では通らない。

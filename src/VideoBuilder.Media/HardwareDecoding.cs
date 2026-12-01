@@ -195,11 +195,36 @@ public static unsafe class HardwareDecoding
                     Failures[type] = error;
                     return null;
                 }
+                if (type == AVHWDeviceType.AV_HWDEVICE_TYPE_D3D12VA) EnableD3D12Sharing(device);
                 Devices[type] = (IntPtr)device;
                 return device;
             }
             finally { ffmpeg.av_log_set_level(level); }
         }
+    }
+
+    /// <summary>D3D12VA の置き場を共有できるように作るか。できなければ (理由は D3D12SharingError)、これまでどおりメモリへ写す。</summary>
+    public static bool D3D12Sharing { get; private set; }
+    /// <summary>D3D12VA の置き場を共有できない理由 (環境設定・計測の表示用)。</summary>
+    public static string? D3D12SharingError { get; private set; }
+
+    /// <summary>
+    /// D3D12VA のデバイスから作る置き場を、共有できる (D3D12_HEAP_FLAG_SHARED) ようにする (設計書 22.76)。
+    /// 共有できれば、描画の Direct3D 11 のデバイスで開いて、メモリへ写さずに取り込める。
+    /// ドライバによっては共有できる NV12 のテクスチャを作れないので、小さなものを作ってみてから決める (作れないのに付けると、デコードできなくなる)。
+    /// 環境変数 VIDEO_BUILDER_D3D12_SHARED=0 で付けない。
+    /// </summary>
+    private static void EnableD3D12Sharing(AVBufferRef* device)
+    {
+        D3D12Sharing = false;
+        if (!OperatingSystem.IsWindows()) return;
+        if (Environment.GetEnvironmentVariable("VIDEO_BUILDER_D3D12_SHARED") == "0") { D3D12SharingError = "VIDEO_BUILDER_D3D12_SHARED=0"; return; }
+        var hw = (HardwareFrame.AVD3D12VADeviceContextLayout*)((AVHWDeviceContext*)device->data)->hwctx;
+        D3D12SharingError = D3D12.SharedNv12Error(hw->Device);
+        if (D3D12SharingError != null) return;
+        // このデバイスから作るフレームの置き場すべてに付く (FFmpeg の d3d12va_frames_init が heap_flags を写す)
+        hw->HeapFlags |= D3D12.HEAP_FLAG_SHARED;
+        D3D12Sharing = true;
     }
 
     /// <summary>
