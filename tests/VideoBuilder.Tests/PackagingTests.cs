@@ -119,14 +119,15 @@ public class PackagingTests
         Assert.StartsWith(VideoBuilder.Media.FFmpegLoader.RequiredMajor + ".", version);
     }
 
-    private static string Workflow => File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
+    // Windows の checkout では改行が CRLF になるので、LF にそろえてから見る
+    private static string Workflow => File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml")).Replace("\r\n", "\n");
 
     [Fact]
     public void Linux_packages_are_built_on_the_oldest_supported_ubuntu()
     {
         // 同梱するライブラリは作った環境の glibc を求めるので、対応する最も古い Ubuntu (22.04) で作り、版を確かめる
         var linuxJob = Regex.Match(Workflow, @"\n  linux:\n(.*?)\n  flatpak:", RegexOptions.Singleline).Groups[1].Value;
-        Assert.Contains("runner: ubuntu-22.04\n", linuxJob.Replace("\r\n", "\n"));
+        Assert.Contains("runner: ubuntu-22.04\n", linuxJob);
         Assert.Contains("runner: ubuntu-22.04-arm", linuxJob);
         Assert.DoesNotContain("ubuntu-24.04", linuxJob);
         Assert.Contains("packaging/check-glibc.sh \"artifacts/publish/$RID\"", linuxJob);
