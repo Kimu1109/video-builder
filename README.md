@@ -165,7 +165,7 @@
 | Windows (x64・arm64) | フォルダ (zip でダウンロードされます)。Snapdragon の PC は arm64 版を使ってください |
 | macOS (Apple Silicon・Intel) | フォルダ (zip でダウンロードされます) |
 
-どれも FFmpeg を同梱しています。Linux では別に OpenAL (`libopenal1`) が必要です。
+どれも FFmpeg と、音声の再生に使う OpenAL Soft を同梱しています。
 
 ### 方法 2: ソースからビルドする
 
@@ -175,7 +175,7 @@
 |---|---|
 | [.NET 10 SDK](https://dotnet.microsoft.com/download) | ビルドと実行 |
 | FFmpeg 9 の共有ライブラリ | 動画の読み書き ([作り方](#ffmpeg-9-を用意する)) |
-| OpenAL Soft (`libopenal1`) | 音声の再生 |
+| OpenAL Soft (`libopenal1`)・任意 | 音声の再生 (なければ NuGet の Silk.NET.OpenAL.Soft.Native のものを使う) |
 | EGL / OpenGL ES (`libegl1`)・任意 | GPU 描画 (なければ CPU で描画) |
 
 ```sh
@@ -356,7 +356,7 @@ dotnet test
 | すべての OS | GitHub Actions の `Package` ワークフロー (手動で実行するか、`v*` のタグを付ける) |
 
 - `appimagetool` が PATH にあれば AppImage まで作り、なければ展開した状態 (AppDir) で止まります
-- OpenAL は同梱しないので、利用者の環境に必要です
+- OpenAL Soft は同梱します。Windows の配布物のものは `packaging/openal/build-windows.ps1` で、Visual C++ の実行時ライブラリを中に入れて作ります (ほかの方法で発行すると NuGet のものになり、実行時ライブラリが入っていない PC では音が出ません)
 
 ### 翻訳
 

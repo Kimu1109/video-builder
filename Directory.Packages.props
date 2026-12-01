@@ -15,6 +15,9 @@
     <PackageVersion Include="Svg.Skia" Version="4.9.1" />
     <PackageVersion Include="FFmpeg.AutoGen" Version="9.0.1.1" />
     <PackageVersion Include="Silk.NET.OpenAL" Version="2.23.0" />
+    <!-- OpenAL Soft (音声の再生) のライブラリ。Linux・macOS の配布物に入れる。Windows のものは Visual C++ の実行時ライブラリが要るので、
+         配布物では packaging/openal/build-windows.ps1 で作ったものに置き換える (設計書 22.80) -->
+    <PackageVersion Include="Silk.NET.OpenAL.Soft.Native" Version="1.23.1" />
     <PackageVersion Include="MoonSharp" Version="2.0.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageVersion Include="xunit.v3" Version="3.2.2" />

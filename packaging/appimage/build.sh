@@ -10,7 +10,7 @@
 #
 # FFmpeg 9 (x264・x265 入りの GPL ビルド) は packaging/ffmpeg/build.sh で作り、usr/bin/ffmpeg に同梱する
 # (そのための開発用パッケージと patchelf が要る。README の「必要なもの」を参照)。
-# 作った FFmpeg は artifacts/ffmpeg に残し、2 回目からは使い回す。OpenAL は同梱しない (利用者の環境のものを使う)。
+# 作った FFmpeg は artifacts/ffmpeg に残し、2 回目からは使い回す。OpenAL Soft は NuGet のもの (libopenal.so) が入る (設計書 22.80)。
 # 配布物全体は GPL-3.0-or-later の条件で配る (THIRD_PARTY_NOTICES.md)。
 set -euo pipefail
 

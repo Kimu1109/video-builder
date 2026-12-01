@@ -84,6 +84,14 @@ jobs:
             timeout 120 xvfb-run -a "artifacts/publish/$RID/video-builder" --startup-time | tee -a "$RUNNER_TEMP/startup.txt"
           done
           [ "$(grep -c '^startup:' "$RUNNER_TEMP/startup.txt")" -eq 3 ]
+      - name: Check that the published app plays audio with the bundled OpenAL Soft
+        # 同梱の libopenal.so で音声の出力を開けること (設計書 22.80。ランナーには音の装置がないので、出力しない null の出力で)
+        env:
+          ALSOFT_DRIVERS: "null"
+        run: |
+          line="$(timeout 120 xvfb-run -a "artifacts/publish/$RID/video-builder" --report-audio | grep '^audio:')"
+          echo "$line"
+          case "$line" in "audio: available"*"artifacts/publish/$RID/libopenal.so"*) ;; *) echo "同梱の OpenAL Soft で音声の出力を開けません" >&2; exit 1 ;; esac
       - uses: actions/upload-artifact@v4
         with:
           name: video-builder-${{ env.RID }}
@@ -233,8 +241,33 @@ jobs:
         run: |
           $env:VIDEO_BUILDER_FFMPEG = (Resolve-Path "artifacts/ffmpeg-bundle/$env:RID").Path
           dotnet test tests/VideoBuilder.Tests --filter "$env:SMOKE_TESTS"
+      - name: Build OpenAL Soft
+        # 音声の再生に使う OpenAL Soft を、Visual C++ の実行時ライブラリを中に入れて作る (設計書 22.80。NuGet のものは実行時ライブラリが要る)
+        shell: pwsh
+        run: packaging/openal/build-windows.ps1 -Arch $(if ($env:RID -eq 'win-arm64') { 'ARM64' } else { 'x64' }) -Out "artifacts/openal-bundle/$env:RID"
       - name: Publish
         run: packaging/publish-all.sh "$RID"
+      - name: Check that OpenAL Soft needs only Windows
+        # 同梱した soft_oal.dll が、Visual C++ の実行時ライブラリ (MSVCP140・VCRUNTIME140) を使わないこと
+        run: |
+          objdump="$(command -v llvm-objdump || command -v objdump)"
+          imports="$("$objdump" -p "artifacts/publish/$RID/soft_oal.dll" | awk '/DLL Name:/ {print $3}' | tr -d '\r')"
+          echo "$imports"
+          if echo "$imports" | grep -qiE '^(msvcp|vcruntime)'; then echo "soft_oal.dll が Visual C++ の実行時ライブラリを使っています" >&2; exit 1; fi
+      - name: Check that the published app plays audio with the bundled OpenAL Soft
+        # 発行したアプリで音声の出力を開けること・同梱の soft_oal.dll を使うこと (設計書 22.80)。
+        # ランナーには音の出力の装置がないので、OpenAL Soft の「出力しない」出力 (null) を使う
+        shell: pwsh
+        env:
+          ALSOFT_DRIVERS: "null"
+        run: |
+          $out = New-TemporaryFile
+          $p = Start-Process "artifacts/publish/$env:RID/video-builder.exe" -ArgumentList '--report-audio' -RedirectStandardOutput $out -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "終わりません" }
+          $line = Get-Content $out | Where-Object { $_ -like 'audio:*' }
+          $line
+          if ($line -notlike 'audio: available*') { throw "音声の出力を開けません" }
+          if ($line -notlike "*$env:RID*soft_oal.dll*") { throw "同梱の soft_oal.dll を使っていません" }
       - name: Check that the published app starts
         # Composite の ReadyToRun で発行したものが起動できること (ウィンドウを出すまで)。起動にかかった時間も記録する (設計書 22.78。1 回目はファイルの読み込みを含む)
         shell: pwsh
@@ -252,7 +285,7 @@ jobs:
         shell: pwsh
         run: |
           $want = if ($env:RID -eq 'win-arm64') { 0xAA64 } else { 0x8664 }
-          foreach ($f in @("video-builder.exe", "libSkiaSharp.dll", "av_libglesv2.dll", "ffmpeg/avcodec-63.dll")) {
+          foreach ($f in @("video-builder.exe", "libSkiaSharp.dll", "av_libglesv2.dll", "soft_oal.dll", "ffmpeg/avcodec-63.dll")) {
             $b = [IO.File]::ReadAllBytes("artifacts/publish/$env:RID/$f")
             $pe = [BitConverter]::ToInt32($b, 0x3C)
             $machine = [BitConverter]::ToUInt16($b, $pe + 4)

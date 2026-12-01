@@ -3532,3 +3532,27 @@ Windows は、前面にないアプリのスレッドを省電力 (EcoQoS。低�
 Windows 以外・古い Windows (関数がない) では何もしない (`WindowsScheduling.PlaybackThread`)。
 
 確かめたこと: CI (`windows-gpu`、x64・ARM64) で、`PlaybackThread` を使ったスレッドの省電力の設定 (`GetThreadInformation`) が「自分で決めて省電力にしない」(ControlMask 1、StateMask 0) になり、Dispose で「Windows に任せる」(0, 0) に戻ること。**実機で、再生中にほかのウィンドウを使ったときのコマ落ち・音の途切れが減るかは確かめていない** (CI のランナーは前面・裏の区別がなく、速いコア・遅いコアもない)。
+
+### 22.80 OpenAL Soft (音声の再生) をどの配布物にも同梱する
+
+音声の再生は OpenAL (Silk.NET.OpenAL) で行うが、OpenAL Soft を同梱していたのは Flatpak だけだった。Windows には OpenAL が入っていないので、**Windows (x64・ARM64) では音が出なかった** (OpenAL を自分で入れた PC を除く)。macOS は OS の古い OpenAL (OpenAL.framework。float の形式 `AL_EXT_FLOAT32` がない) を、Linux の tar.gz・AppImage は利用者が入れた `libopenal1` を使っていた。
+
+| 配布物 | 同梱するもの |
+|---|---|
+| Windows (x64・ARM64) | ソース (OpenAL Soft 1.24.3、Flatpak と同じ) から MSVC で作った `soft_oal.dll` (`packaging/openal/build-windows.ps1`)。Visual C++ の実行時ライブラリを中に入れる (`/MT`)。NuGet の Silk.NET.OpenAL.Soft.Native の `soft_oal.dll` は MSVCP140・VCRUNTIME140 を使うので、それが入っていない PC (入れたばかりの Windows など) では読み込めない。出力は WASAPI |
+| Linux (tar.gz・AppImage) | NuGet の Silk.NET.OpenAL.Soft.Native 1.23.1 の `libopenal.so` (glibc 2.34 以降。出力は PulseAudio (PipeWire の PulseAudio 互換でも)・ALSA・JACK)。`libopenal1` を入れなくてよくなった |
+| Flatpak | これまでどおりマニフェストで作るもの (1.24.3。PipeWire の出力もある)。発行したものに入る NuGet の `libopenal.so` は外す (取り違えないように) |
+| macOS | NuGet の `libopenal.dylib` (使うのは OS の CoreAudio などだけ) |
+
+Silk.NET は OpenAL Soft の名前 (`soft_oal.dll`・`libopenal.so`・`libopenal.dylib`) で探し、なければ OS の OpenAL の名前 (`OpenAL32.dll`・`libopenal.so.1`・OpenAL.framework) で探す。発行したものではアプリのフォルダに置くので、同梱のものを使う (Linux で `libopenal1` が入っていても、同梱のもの)。
+
+#### 確かめ方 (`--report-audio`)
+
+`video-builder --report-audio` は、音声の出力を開いて、開けたか・float で渡せるか・読み込んだ OpenAL のファイルを出力して終わる (`AudioReport`)。CI (`package.yml`) の `linux` (仮想の X サーバー)・`windows` (x64・ARM64) の job で、発行したものをこれで動かし、同梱の OpenAL Soft で音声の出力を開けることを確かめる。ランナーには音の装置がないので、OpenAL Soft の出力しない出力 (`ALSOFT_DRIVERS=null`) を使う。Windows は、`soft_oal.dll` が Visual C++ の実行時ライブラリを使わないこと (DLL の import) も確かめる。
+
+手元 (Linux x64) で、発行したもの (`publish-all.sh linux-x64`) が `libopenal1` があってもなくても同梱の `libopenal.so` を使い、float で渡せることを確かめた。**実機の Windows・macOS で、実際に音が出ることは確かめていない**。
+
+#### ほかに同梱しなくてよいもの (調べた結果)
+
+- Windows: SkiaSharp・HarfBuzzSharp・ANGLE (`av_libglesv2.dll`) は、Visual C++ の実行時ライブラリを使わない (中に入っている)。FFmpeg が使う MSYS2 の DLL は `packaging/ffmpeg/build.sh --bundle` が参照をたどって同梱する。ICU (文字の扱い) は Windows 10 1903 以降の OS のものを使う
+- Linux: SkiaSharp は `libfontconfig.so.1` を、.NET は ICU (`libicu`) を使う。どちらもデスクトップの Linux には入っているので、同梱しない。GPU のドライバと組で動く libva・libdrm・EGL は、利用者の環境のものを使う (これまでどおり)
