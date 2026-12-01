@@ -625,4 +625,31 @@ public unsafe class GpuD3D11FramesTests
         // 実際の切り替え (Windows 以外では何もしない) も、入れて戻せる
         using (WindowsScheduling.NoPowerThrottling()) using (WindowsScheduling.FineTimer()) { }
     }
+
+    /// <summary>
+    /// 再生のスレッド (設計書 22.79): 呼んだスレッドを省電力 (EcoQoS) で動かさないようにし (HighQoS)、Dispose で Windows に任せる (元どおり) に戻す。
+    /// MMCSS ("Audio") に登録できなくても止まらない。Windows 以外では何もしない。2 回 Dispose してもよい。
+    /// </summary>
+    [Fact]
+    public void Gpu_playback_threads_opt_out_of_power_throttling_until_disposed()
+    {
+        (uint, uint)? during = null, after = null;
+        var thread = new Thread(() =>
+        {
+            var lease = WindowsScheduling.PlaybackThread("Audio");
+            during = WindowsScheduling.CurrentThreadThrottling();
+            lease.Dispose();
+            lease.Dispose();
+            after = WindowsScheduling.CurrentThreadThrottling();
+        });
+        thread.Start();
+        thread.Join();
+        if (!OperatingSystem.IsWindows()) { Assert.Null(during); return; }
+        Console.WriteLine($"thread power throttling: during={during} after={after}");
+        // 読めない古い Windows では確かめない。Windows 11・Windows Server 2022 (ビルド 20348) 以降 (CI のランナー) では読めること
+        if (Environment.OSVersion.Version.Build >= 20348) Assert.NotNull(during);
+        if (during == null) return;
+        Assert.Equal((1u, 0u), during);   // EXECUTION_SPEED を自分で決めて、省電力にしない
+        Assert.Equal((0u, 0u), after);    // Windows に任せる
+    }
 }

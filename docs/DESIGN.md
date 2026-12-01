@@ -3517,3 +3517,18 @@ CI のランナー (GPU なし) で測った起動の時間 (2・3 回目):
 **実機 (Snapdragon の PC など) では測っていない**。Windows で Composite を勧められていない理由として考えられる、メモリの使い方 (.NET の部分をほかのプロセスと共有しない) なども、実機では確かめていない。
 
 **ARM64 の実機では測っていない** (Linux の arm64 は CI のランナーの値が出る)。
+
+### 22.79 Windows: 再生のスレッドを省電力 (EcoQoS) で動かさない
+
+Windows は、前面にないアプリのスレッドを省電力 (EcoQoS。低いクロック、速いコアと遅いコアのある CPU では遅いコア) で動かすことがある。書き出しの間はプロセスの省電力を切っていた (22.65) が、再生は対象外だった。再生中にほかのウィンドウ (メモ・ブラウザなど) を使うと、描画・デコード・音声が遅いコアや低いクロックに回され、コマ落ちや音の途切れになりうる。Snapdragon の一部 (8cx など) や Intel の P コア + E コアの PC で起きやすい。
+
+| 対象 | 内容 |
+|---|---|
+| 再生中のプロセス | 再生を始めてから止めるまで、このプロセスの省電力を切る (`WindowsScheduling.NoPowerThrottling`。書き出しと同じ。数を数えるので、書き出しと重なっても最後に戻す)。FFmpeg が自分で作るデコードのスレッドも含む |
+| 音声のスレッド (`AudioOutput`) | スレッドの省電力を切り (`SetThreadInformation(ThreadPowerThrottling)` で EXECUTION_SPEED を自分で決めて、省電力にしない = HighQoS)、MMCSS の "Audio" に登録する (`AvSetMmThreadCharacteristics`。音声の処理を優先して動かす)。スレッドが終わるときに戻す |
+| 描画のスレッド (`PreviewService`) | スレッドの省電力だけ切る。重い処理をするので MMCSS には登録しない。待っている間は電力を使わない |
+| 変えなかったもの | プロキシの作成 (裏の仕事) を省電力で動かすこと: 遅いコア・低いクロックで遅くなり、プロキシを待っている利用者には遅く感じるので、しない |
+
+Windows 以外・古い Windows (関数がない) では何もしない (`WindowsScheduling.PlaybackThread`)。
+
+確かめたこと: CI (`windows-gpu`、x64・ARM64) で、`PlaybackThread` を使ったスレッドの省電力の設定 (`GetThreadInformation`) が「自分で決めて省電力にしない」(ControlMask 1、StateMask 0) になり、Dispose で「Windows に任せる」(0, 0) に戻ること。**実機で、再生中にほかのウィンドウを使ったときのコマ落ち・音の途切れが減るかは確かめていない** (CI のランナーは前面・裏の区別がなく、速いコア・遅いコアもない)。

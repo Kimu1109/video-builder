@@ -13,6 +13,11 @@ namespace VideoBuilder.Media;
 /// 書き出しの間に別のウィンドウを使うと、書き出しが遅くなる。書き出しの間だけ、このプロセスの省電力を切る (SetProcessInformation)。
 /// </para>
 /// どちらも、使い始めた数を数えて、最初に入れ、最後に戻す (どのスレッドから使ってもよい)。
+/// <para>
+/// スレッドごとの設定 (<see cref="PlaybackThread"/>。設計書 22.79): 再生の音声・描画のスレッドを、省電力 (EcoQoS) で動かさないようにし、
+/// 音声のスレッドは MMCSS (Windows のマルチメディアのスケジューラ。音声の処理を優先して動かす) に登録する。
+/// 速いコアと遅いコアのある CPU (Snapdragon の一部・Intel の P コア + E コア) で、ほかのウィンドウを使っている間も、再生が遅いコアや低いクロックに回されないように。
+/// </para>
 /// </summary>
 public static class WindowsScheduling
 {
@@ -47,8 +52,68 @@ public static class WindowsScheduling
     /// <summary>Dispose するまで、タイマーの精度を 1ms にする (再生中に使う)。</summary>
     public static IDisposable FineTimer() => Timers.Use();
 
-    /// <summary>Dispose するまで、このプロセスの電力の制限 (省電力での実行) を切る (書き出しに使う)。</summary>
+    /// <summary>Dispose するまで、このプロセスの電力の制限 (省電力での実行) を切る (書き出し・再生に使う)。</summary>
     public static IDisposable NoPowerThrottling() => Throttles.Use();
+
+    /// <summary>
+    /// 呼んだスレッドを、Dispose するまで再生のスレッドとして扱う (省電力 (EcoQoS) で動かさない)。
+    /// mmcssTask を渡せば ("Audio" など)、MMCSS にも登録する (音声のスレッド向け。重い処理をするスレッドには使わない)。
+    /// 同じスレッドで Dispose すること。Windows 以外・古い Windows では何もしない。
+    /// </summary>
+    public static IDisposable PlaybackThread(string? mmcssTask = null)
+    {
+        if (!OperatingSystem.IsWindows()) return NoOp.Instance;
+        bool qos = false;
+        IntPtr mmcss = IntPtr.Zero;
+        try { qos = ThreadThrottling(allow: false); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        if (mmcssTask != null)
+        {
+            try { uint index = 0; mmcss = AvSetMmThreadCharacteristicsW(mmcssTask, ref index); }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        }
+        return new ThreadLease(qos, mmcss);
+    }
+
+    private sealed class NoOp : IDisposable
+    {
+        public static readonly NoOp Instance = new();
+        public void Dispose() { }
+    }
+
+    private sealed class ThreadLease(bool qos, IntPtr mmcss) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try
+            {
+                if (mmcss != IntPtr.Zero) AvRevertMmThreadCharacteristics(mmcss);
+                if (qos) ThreadThrottling(allow: true);
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        }
+    }
+
+    private const int ThreadPowerThrottling = 3;
+    private const uint THREAD_POWER_THROTTLING_CURRENT_VERSION = 1, THREAD_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+
+    /// <summary>
+    /// 呼んだスレッドの省電力での実行を切る (allow が false)、または Windows に任せる (true。元どおり)。できたら true。
+    /// ControlMask に EXECUTION_SPEED を入れて StateMask を 0 にすると「省電力にしない」(HighQoS)、両方 0 で Windows に任せる。
+    /// </summary>
+    private static unsafe bool ThreadThrottling(bool allow)
+    {
+        var state = new PowerThrottlingState
+        {
+            Version = THREAD_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask = allow ? 0 : THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask = 0,
+        };
+        return SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, (uint)sizeof(PowerThrottlingState)) != 0;
+    }
 
     private static void Run(Action action)
     {
@@ -85,4 +150,22 @@ public static class WindowsScheduling
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint period);
     [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] private static extern unsafe int SetProcessInformation(IntPtr process, int infoClass, void* info, uint size);
+    /// <summary>テスト用: 呼んだスレッドの省電力の設定 (ControlMask, StateMask)。読めなければ null。</summary>
+    internal static unsafe (uint Control, uint State)? CurrentThreadThrottling()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var state = new PowerThrottlingState { Version = THREAD_POWER_THROTTLING_CURRENT_VERSION };
+        try
+        {
+            if (GetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, (uint)sizeof(PowerThrottlingState)) == 0) return null;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return null; }
+        return (state.ControlMask, state.StateMask);
+    }
+
+    [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentThread();
+    [DllImport("kernel32.dll")] private static extern unsafe int GetThreadInformation(IntPtr thread, int infoClass, void* info, uint size);
+    [DllImport("kernel32.dll")] private static extern unsafe int SetThreadInformation(IntPtr thread, int infoClass, void* info, uint size);
+    [DllImport("avrt.dll", CharSet = CharSet.Unicode)] private static extern IntPtr AvSetMmThreadCharacteristicsW(string taskName, ref uint taskIndex);
+    [DllImport("avrt.dll")] private static extern int AvRevertMmThreadCharacteristics(IntPtr handle);
 }
