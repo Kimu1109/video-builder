@@ -3,6 +3,7 @@
     <ProjectReference Include="../VideoBuilder.Core/VideoBuilder.Core.csproj" />
     <PackageReference Include="FFmpeg.AutoGen" />
     <PackageReference Include="Silk.NET.OpenAL" />
+    <PackageReference Include="Silk.NET.OpenAL.Soft.Native" />
     <InternalsVisibleTo Include="VideoBuilder.Tests" />
     <InternalsVisibleTo Include="VideoBuilder.App.Tests" />
   </ItemGroup>

@@ -153,5 +153,5 @@ public sealed class SetupDialog : DialogBase
     /// <summary>初めて起動したときに出すか (一度出したら出さない。動作確認用の起動では出さない)。</summary>
     internal static bool ShouldSuggestOnStartup(AppSettings s, string[] args) =>
         !s.SetupSuggested && Environment.GetEnvironmentVariable("VIDEO_BUILDER_SETUP_SUGGEST") != "0"
-        && !args.Any(a => a is "--screenshot" or "--startup-time" or "--report-preview" or "--report-setup" or "--no-setup");
+        && !args.Any(a => a is "--screenshot" or "--startup-time" or "--report-preview" or "--report-setup" or "--report-audio" or "--no-setup");
 }

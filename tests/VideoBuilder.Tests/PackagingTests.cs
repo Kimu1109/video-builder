@@ -91,6 +91,25 @@ public class PackagingTests
     }
 
     [Fact]
+    public void Every_package_bundles_openal_soft_and_windows_uses_one_without_the_vc_runtime()
+    {
+        // 音声の再生 (OpenAL Soft) は、どの配布物にも入れる (設計書 22.80)。発行したものに無ければ publish-all.sh が失敗にする
+        var publishAll = File.ReadAllText(Path.Combine(Root(), "packaging", "publish-all.sh"));
+        Assert.Matches(@"win-\*\)\s+need=\([^)]*soft_oal\.dll", publishAll);
+        Assert.Matches(@"osx-\*\)\s+need=\([^)]*libopenal\.dylib", publishAll);
+        Assert.Matches(@"\*\)\s+need=\([^)]*libopenal\.so", publishAll);
+        // Windows は Visual C++ の実行時ライブラリを中に入れて作ったものに置き換える (NuGet のものはそれが要る)
+        var workflow = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
+        Assert.Contains("packaging/openal/build-windows.ps1", workflow);
+        var script = File.ReadAllText(Path.Combine(Root(), "packaging", "openal", "build-windows.ps1"));
+        Assert.Contains("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded", script);
+        // Windows のものは Flatpak と同じ版
+        var version = Regex.Match(script, @"\$Version = '([^']+)'").Groups[1].Value;
+        var sha = Regex.Match(script, @"\$Sha256 = '([^']+)'").Groups[1].Value;
+        Assert.Contains($"openal-soft-{version}.tar.bz2\n        sha256: {sha}", Manifest.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
     public void Flatpak_and_the_build_script_use_the_same_ffmpeg_source()
     {
         var version = Regex.Match(Script, "FFMPEG_VERSION=\"([^\"]+)\"").Groups[1].Value;

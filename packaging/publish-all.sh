@@ -9,7 +9,9 @@
 # FFmpeg: artifacts/ffmpeg-bundle/<RID>/ があれば、発行したフォルダの ffmpeg/ に写して同梱する。
 # FFmpeg はその OS の上でしか作れないので、先にその OS で packaging/ffmpeg/build.sh --bundle artifacts/ffmpeg-bundle/<RID> を
 # 実行しておく (GitHub Actions の package.yml がそうしている。設計書 22.34)。なければ FFmpeg なしで発行する。
-# ライセンスの文書 (LICENSE・COPYING・COPYING.LESSER・THIRD_PARTY_NOTICES.md) も licenses/ に入れる。OpenAL は同梱しない。
+# ライセンスの文書 (LICENSE・COPYING・COPYING.LESSER・THIRD_PARTY_NOTICES.md) も licenses/ に入れる。
+# OpenAL Soft (音声の再生) は NuGet のもの (Silk.NET.OpenAL.Soft.Native) が入る。Windows は、artifacts/openal-bundle/<RID>/ があれば
+# (packaging/openal/build-windows.ps1 で作る。Visual C++ の実行時ライブラリが要らないもの)、それに置き換える (設計書 22.80)。
 # 同梱するプラグインは plugins/ に入れる (packaging/publish-plugins.sh)。
 set -euo pipefail
 
@@ -34,10 +36,16 @@ for rid in "${rids[@]}"; do
   fi
   case "$rid" in
     # Windows は GPU 描画に使う ANGLE (av_libglesv2.dll) も要る (ARM64 版にも Avalonia が同梱する ARM64 の ANGLE が入る)
-    win-*)   need=(video-builder.exe libSkiaSharp.dll libHarfBuzzSharp.dll av_libglesv2.dll) ;;
-    osx-*)   need=(video-builder libSkiaSharp.dylib libHarfBuzzSharp.dylib) ;;
-    *)       need=(video-builder libSkiaSharp.so libHarfBuzzSharp.so) ;;
+    win-*)   need=(video-builder.exe libSkiaSharp.dll libHarfBuzzSharp.dll av_libglesv2.dll soft_oal.dll) ;;
+    osx-*)   need=(video-builder libSkiaSharp.dylib libHarfBuzzSharp.dylib libopenal.dylib) ;;
+    *)       need=(video-builder libSkiaSharp.so libHarfBuzzSharp.so libopenal.so) ;;
   esac
+  openal="$root/artifacts/openal-bundle/$rid"
+  if [ -d "$openal" ]; then
+    cp -R "$openal/." "$out/"
+  elif [[ "$rid" == win-* ]]; then
+    echo "   (OpenAL Soft は NuGet のもの: Visual C++ の実行時ライブラリが入っていない PC では音が出ない。$openal がありません)"
+  fi
   bundle="$root/artifacts/ffmpeg-bundle/$rid"
   if [ -d "$bundle" ]; then
     cp -R "$bundle" "$out/ffmpeg"
