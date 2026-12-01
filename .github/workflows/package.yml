@@ -422,13 +422,21 @@ jobs:
         with:
           path: artifacts/in
       - name: Enable Ubuntu source packages
+        # ランナーがふだんパッケージを取っている Azure のミラーから取る。archive.ubuntu.com・security.ubuntu.com には
+        # ランナーからつながらないことがある (接続の失敗・タイムアウト。apt-get update は警告だけで成功してしまう)
         run: |
-          for suite in jammy jammy-updates; do
-            echo "deb-src http://archive.ubuntu.com/ubuntu $suite main restricted universe multiverse"
+          mirror=http://azure.archive.ubuntu.com/ubuntu
+          for suite in jammy jammy-updates jammy-security; do
+            echo "deb-src $mirror $suite main restricted universe multiverse"
           done | sudo tee /etc/apt/sources.list.d/video-builder-deb-src.list
-          echo "deb-src http://security.ubuntu.com/ubuntu jammy-security main restricted universe multiverse" \
-            | sudo tee -a /etc/apt/sources.list.d/video-builder-deb-src.list
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Retries=3
+          # ソースの一覧がそろったことを確かめる (取れていなければ、ここで分かるように止める)
+          for suite in jammy jammy-updates jammy-security; do
+            if ! ls /var/lib/apt/lists/ | grep -q "^azure\.archive\.ubuntu\.com_ubuntu_dists_${suite}_main_source_Sources"; then
+              echo "::error::$suite のソースの一覧 (Sources) を $mirror から取れませんでした"
+              exit 1
+            fi
+          done
       - name: Assemble the release
         run: packaging/release/assemble.sh artifacts/in dist
       - name: Sign SHA256SUMS
