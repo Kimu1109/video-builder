@@ -16,6 +16,14 @@ internal static class AudioReport
             : $"unavailable error={output.Error} library={library}";
     }
 
+    /// <summary>
+    /// OpenAL のネイティブのライブラリのファイル名か (soft_oal.dll・OpenAL32.dll・libopenal.so(.1)・libopenal.dylib・OpenAL.framework の OpenAL)。
+    /// C# の結び付け (Silk.NET.OpenAL.dll) は含めない。
+    /// </summary>
+    internal static bool IsOpenAlLibrary(string name) =>
+        name.Equals("soft_oal.dll", StringComparison.OrdinalIgnoreCase) || name.Equals("OpenAL32.dll", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("libopenal.", StringComparison.Ordinal) || name == "OpenAL";
+
     /// <summary>このプロセスが読み込んだ OpenAL のファイル (soft_oal.dll・OpenAL32.dll・libopenal.*・OpenAL.framework)。</summary>
     internal static string? LoadedOpenAl()
     {
@@ -23,9 +31,7 @@ internal static class AudioReport
         {
             foreach (ProcessModule m in Process.GetCurrentProcess().Modules)
             {
-                var name = Path.GetFileName(m.FileName);
-                if (name.Contains("openal", StringComparison.OrdinalIgnoreCase) || name.Equals("soft_oal.dll", StringComparison.OrdinalIgnoreCase))
-                    return m.FileName;
+                if (IsOpenAlLibrary(Path.GetFileName(m.FileName))) return m.FileName;
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
