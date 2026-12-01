@@ -7,7 +7,7 @@
 # (flatpak install flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08)。
 # FFmpeg 9・x264・x265 もソースから作るので、1 回目は時間がかかる (2 回目からは flatpak-builder が使い回す)。
 # linux-<arch> 向けに発行してから flatpak-builder で組み立て、利用者の環境 (--user) に入れる。
-# --bundle を付けると、配布用の 1 ファイル (artifacts/flatpak/video-builder-<arch>.flatpak) も作る。
+# --bundle を付けると、配布用の 1 ファイル (artifacts/flatpak/video-builder-<版>-linux-<x86_64|aarch64>.flatpak) も作る。
 #
 # --arch を省くと、この PC のアーキテクチャ (uname -m) にする。FFmpeg などはマニフェストの中でソースから作るので、
 # ほかのアーキテクチャ向けに作るには、そのアーキテクチャのランタイムと qemu-user (binfmt) が要り、とても遅い。
@@ -50,8 +50,10 @@ flatpak-builder --user --install --force-clean --arch="$flatpak_arch" ${FLATPAK_
   "$out/build-$flatpak_arch" "$here/io.github.kimu1109.VideoBuilder.yml"
 
 if [ "$bundle" = 1 ]; then
-  flatpak build-bundle --arch="$flatpak_arch" "$out/repo" "$out/video-builder-$arch.flatpak" io.github.kimu1109.VideoBuilder \
+  name="video-builder-$("$root/packaging/version.sh")-linux-$flatpak_arch.flatpak"
+  rm -f "$out"/video-builder-*.flatpak
+  flatpak build-bundle --arch="$flatpak_arch" "$out/repo" "$out/$name" io.github.kimu1109.VideoBuilder \
     --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
-  echo "バンドル: $out/video-builder-$arch.flatpak"
+  echo "バンドル: $out/$name"
 fi
 echo "起動: flatpak run io.github.kimu1109.VideoBuilder"

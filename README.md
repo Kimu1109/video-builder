@@ -356,7 +356,9 @@ dotnet test
 | すべての OS | GitHub Actions の `Package` ワークフロー (手動で実行するか、`v*` のタグを付ける) |
 
 - `appimagetool` が PATH にあれば AppImage まで作り、なければ展開した状態 (AppDir) で止まります
-- OpenAL は同梱しないので、利用者の環境に必要です
+- AppImage と tar.gz には OpenAL Soft も同梱します (`packaging/openal/build.sh`。cmake・`libpulse-dev`・`libasound2-dev`・`libpipewire-0.3-dev` が要ります)。利用者の環境に `libopenal.so.1` があれば、そちらを使います
+- 版はタグから決めます (`packaging/version.sh`。タグがなければ `0.0.0-dev`)。`video-builder --version` で確かめられます
+- リリースの手順は [docs/RELEASE_LINUX.md](docs/RELEASE_LINUX.md) の 10 章にあります
 
 ### 翻訳
 

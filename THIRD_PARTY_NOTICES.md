@@ -39,7 +39,7 @@ video-builder 本体のソースは LGPL-3.0-or-later のままで、GPL-3.0 と
 | liblzma (XZ Utils) | 0BSD | https://tukaani.org/xz/ | Windows に同梱する |
 | bzip2 | bzip2 ライセンス (BSD 系) | https://sourceware.org/bzip2/ | Windows に同梱する |
 | zlib | zlib ライセンス | https://zlib.net/ | Windows に同梱する |
-| OpenAL Soft | LGPL-2.0-or-later | https://openal-soft.org/ | 音声の再生。Flatpak には同梱する (1.24.3) |
+| OpenAL Soft | LGPL-2.0-or-later | https://openal-soft.org/ | 音声の再生。Flatpak・AppImage・Linux の tar.gz に同梱する (1.24.3)。利用者の環境にあればそちらを使う。ソースは GitHub Release の `*-linux-third-party-sources.tar` |
 | Avalonia UI | MIT | https://avaloniaui.net/ | |
 | ANGLE | BSD-3-Clause | https://chromium.googlesource.com/angle/angle | Windows の画面の描画と GPU 描画 (Avalonia.Angle.Windows.Natives の `av_libglesv2.dll`) |
 | SkiaSharp / HarfBuzzSharp | MIT | https://github.com/mono/SkiaSharp | |

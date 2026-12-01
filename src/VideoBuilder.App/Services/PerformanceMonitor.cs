@@ -165,7 +165,7 @@ public sealed class PerformanceMonitor
     {
         var sb = new StringBuilder();
         var p = Svc.Session.Project.Settings;
-        sb.AppendLine($"video-builder {typeof(PerformanceMonitor).Assembly.GetName().Version?.ToString(3)}  {Environment.OSVersion}  .NET {Environment.Version}  CPU {Environment.ProcessorCount}");
+        sb.AppendLine($"video-builder {AppInfo.Display}  {Environment.OSVersion}  .NET {Environment.Version}  CPU {Environment.ProcessorCount}");
         sb.AppendLine($"{L.T("描画方式")}: {ShortBackend(L.Display(_preview.BackendDescription))}");
         sb.AppendLine($"{L.T("プロジェクト")}: {p.Width}x{p.Height} {p.Fps.Value:0.###}fps");
         var r = RenderMs.Summarize();

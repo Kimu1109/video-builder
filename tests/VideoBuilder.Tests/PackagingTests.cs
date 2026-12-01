@@ -73,4 +73,52 @@ public class PackagingTests
         // バインディングのメジャーバージョンとも合わせる
         Assert.StartsWith(VideoBuilder.Media.FFmpegLoader.RequiredMajor + ".", version);
     }
+
+    private static string Workflow => File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
+
+    [Fact]
+    public void Flatpak_and_the_openal_build_script_use_the_same_openal_source()
+    {
+        // AppImage・tar.gz に同梱する OpenAL Soft と、Flatpak で作るものを同じにする (docs/RELEASE_LINUX.md の 4.1)
+        var openal = File.ReadAllText(Path.Combine(Root(), "packaging", "openal", "build.sh"));
+        var version = Regex.Match(openal, "OPENAL_VERSION=\"([^\"]+)\"").Groups[1].Value;
+        var sha = Regex.Match(openal, "OPENAL_SHA256=\"([^\"]+)\"").Groups[1].Value;
+        Assert.NotEmpty(version);
+        Assert.Contains($"https://openal-soft.org/openal-releases/openal-soft-{version}.tar.bz2\n        sha256: {sha}", Manifest.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void Linux_packages_are_built_on_the_oldest_supported_ubuntu()
+    {
+        // 同梱するライブラリは作った環境の glibc を求めるので、対応する最も古い Ubuntu (22.04) で作り、版を確かめる
+        var linuxJob = Regex.Match(Workflow, @"\n  linux:\n(.*?)\n  flatpak:", RegexOptions.Singleline).Groups[1].Value;
+        Assert.Contains("runner: ubuntu-22.04\n", linuxJob.Replace("\r\n", "\n"));
+        Assert.Contains("runner: ubuntu-22.04-arm", linuxJob);
+        Assert.DoesNotContain("ubuntu-24.04", linuxJob);
+        Assert.Contains("packaging/check-glibc.sh \"artifacts/publish/$RID\"", linuxJob);
+        Assert.Contains("packaging/check-glibc.sh artifacts/appimage/video-builder.AppDir", linuxJob);
+    }
+
+    [Fact]
+    public void Every_package_carries_the_version_from_the_tag()
+    {
+        // 発行するどの経路でも packaging/version.sh の版を -p:Version に渡す
+        var publishAll = File.ReadAllText(Path.Combine(Root(), "packaging", "publish-all.sh"));
+        var appImage = File.ReadAllText(Path.Combine(Root(), "packaging", "appimage", "build.sh"));
+        foreach (var script in new[] { publishAll, appImage })
+        {
+            Assert.Contains("version=\"$(\"$root/packaging/version.sh\")\"", script);
+            Assert.Contains("-p:Version=\"$version\"", script);
+        }
+        // リリースに集める名前 (assemble.sh) と、各ジョブが置く名前が合っていること
+        var assemble = File.ReadAllText(Path.Combine(Root(), "packaging", "release", "assemble.sh"));
+        Assert.Contains("video-builder-$version-linux-$a.AppImage", assemble);
+        Assert.Contains("video-builder-$version-linux-$a.flatpak", assemble);
+        Assert.Contains("video-builder-$version-$r.tar.gz", assemble);
+        Assert.Contains("video-builder-$version-$r.zip", assemble);
+        Assert.Contains("video-builder-$version-linux-$appimage_arch.AppImage", appImage);
+        Assert.Contains("artifacts/video-builder-$VB_VERSION-$RID.tar.gz", Workflow);
+        Assert.Contains("video-builder-${{ env.VB_VERSION }}-linux-${{ matrix.flatpak_arch }}.flatpak", Workflow);
+        Assert.Contains("video-builder-${{ env.VB_VERSION }}-${{ matrix.rid }}.zip", Workflow);
+    }
 }

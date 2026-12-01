@@ -7,7 +7,16 @@ namespace VideoBuilder.App;
 internal static class Program
 {
     [STAThread]
-    public static void Main(string[] args) => BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    public static void Main(string[] args)
+    {
+        // 画面を出さずに版だけを出す (配布物の版がタグと合っているかを CI で確かめる。packaging/version.sh)
+        if (args.Contains("--version"))
+        {
+            Console.WriteLine($"video-builder {Services.AppInfo.Display}");
+            return;
+        }
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
 
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()

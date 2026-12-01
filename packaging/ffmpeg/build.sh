@@ -16,7 +16,7 @@
 # THIRD_PARTY_NOTICES.md と設計書 22.33・22.34 を参照。
 #
 # 必要なもの:
-#   Ubuntu 24.04 : build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libffmpeg-nvenc-dev
+#   Ubuntu 22.04 / 24.04 : build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libffmpeg-nvenc-dev
 #                  libva-dev libdrm-dev (VAAPI。libva は同梱せず、利用者の環境のものを使う。GPU のドライバと組で動くため)
 #                  (--bundle のときは patchelf も)
 #   macOS        : Xcode のコマンドラインツール、Homebrew の nasm pkgconf x264 x265 libvpx dav1d opus
@@ -70,6 +70,7 @@ while [ $# -gt 0 ]; do
     --prefix) prefix="$2"; shift 2 ;;
     --bundle) bundle="$2"; shift 2 ;;
     --print-version) echo "$FFMPEG_VERSION"; exit 0 ;;
+    --print-source) echo "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz $FFMPEG_SHA256"; exit 0 ;;
     --print-configure) echo "${CONFIGURE_FLAGS[*]}"; exit 0 ;;
     --print-windows-configure) echo "${WINDOWS_FLAGS[*]}"; exit 0 ;;
     --print-windows-x64-configure) echo "${WINDOWS_X64_FLAGS[*]}"; exit 0 ;;
@@ -146,7 +147,7 @@ bundle_linux() {
   command -v patchelf >/dev/null || { echo "--bundle には patchelf が要ります" >&2; exit 1; }
   # FFmpeg のライブラリと、それが使うコーデックのライブラリ (ldd で見つかるもの) を写す
   # 読み込むのは soname の名前 (libavcodec.so.63 など) だけなので、それだけを写す (libavcodec.so.63.1.102 は写さない)
-  local libs deps f name
+  local libs deps f name system=()
   libs=$(ls "$prefix"/lib/lib*.so.* 2>/dev/null | grep -E '\.so\.[0-9]+$')
   deps=$(for l in $libs; do ldd "$l" | awk '$3 ~ /^\// {print $3}'; done | sort -u)
   for f in $libs $deps; do
@@ -155,8 +156,23 @@ bundle_linux() {
       cp -L "$f" "$bundle/$name"
       chmod 644 "$bundle/$name"
       patchelf --set-rpath '$ORIGIN' "$bundle/$name"
+      [[ "$f" == "$prefix"/* ]] || system+=("$f")
     fi
   done
+  # 同梱した x264・x265 などが、ディストリのどのソースパッケージから来たかを残す (GPL のソースを配るため。packaging/release/sources.sh)
+  if command -v dpkg-query >/dev/null; then
+    local out="$bundle/licenses/system-packages.txt" pkg real
+    : > "$out"
+    for f in ${system[@]+"${system[@]}"}; do
+      real="$(readlink -f "$f")"
+      # usrmerge の環境では /lib と /usr/lib のどちらで登録されているか分からないので両方を試す
+      pkg="$(dpkg-query -S "$real" 2>/dev/null || dpkg-query -S "/usr${real#/usr}" 2>/dev/null || dpkg-query -S "${real#/usr}" 2>/dev/null || true)"
+      pkg="${pkg%%:*}"
+      [ -n "$pkg" ] || { echo "$(basename "$f") のパッケージが分かりません" >&2; exit 1; }
+      dpkg-query -W -f='${source:Package} ${source:Version} '"$(basename "$f")"'\n' "$pkg" >> "$out"
+    done
+    sort -u -o "$out" "$out"
+  fi
 }
 
 # macOS: OS に入っているもの (/usr/lib・/System) 以外の参照先を、たどって全部集める
