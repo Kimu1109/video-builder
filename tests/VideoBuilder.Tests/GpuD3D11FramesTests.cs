@@ -225,6 +225,18 @@ public unsafe class GpuD3D11FramesTests
             }
             // 2 枚目 (余白が 255) を取り込む: 配列の位置も指定どおりに読むこと
             Assert.True(import!.ImportDirect(source, 1, textures, images, out error), error);
+            // まず取り込んだ面の中身 (補間なしで読む): フレームの部分が元の値と同じこと
+            var ry = SampleTexture(gpu, textures[0], fw, fh);
+            for (int r = 0; r < fh; r++)
+                for (int x = 0; x < fw; x++)
+                    Assert.True(ry[(r * fw + x) * 4] == frame.Y[r * fw + x], $"Y ({x}, {r}): {ry[(r * fw + x) * 4]} != {frame.Y[r * fw + x]}");
+            var ruv = SampleTexture(gpu, textures[1], fw / 2, fh / 2);
+            for (int r = 0; r < fh / 2; r++)
+                for (int x = 0; x < fw / 2; x++)
+                {
+                    Assert.True(ruv[(r * (fw / 2) + x) * 4] == frame.UV[r * fw + x * 2], $"U ({x}, {r})");
+                    Assert.True(ruv[(r * (fw / 2) + x) * 4 + 1] == frame.UV[r * fw + x * 2 + 1], $"V ({x}, {r})");
+                }
             using var direct = yuv!.ConvertNv12PlanesForTest(textures[0], textures[1], fw, fh, mode, (tw, th));
             Assert.NotNull(direct);
 
@@ -253,8 +265,9 @@ public unsafe class GpuD3D11FramesTests
             Assert.True(expected!.ReadPixels(b.Info, b.GetPixels(), b.RowBytes, 0, 0));
             var got = a.Bytes;
             var want = b.Bytes;
+            string Head(byte[] px) => string.Join(" ", Enumerable.Range(0, 4).Select(i => $"({px[i * 4]},{px[i * 4 + 1]},{px[i * 4 + 2]})"));
             for (int i = 0; i < want.Length; i++)
-                Assert.True(got[i] == want[i], $"画素 ({i / 4 % fw}, {i / 4 / fw}) の {i % 4}: {got[i]} != {want[i]}");
+                Assert.True(got[i] == want[i], $"画素 ({i / 4 % fw}, {i / 4 / fw}) の {i % 4}: {got[i]} != {want[i]} (先頭の 4 画素: {Head(got)} / {Head(want)})");
         }
         finally
         {
