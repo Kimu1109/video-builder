@@ -42,8 +42,10 @@ internal sealed unsafe class YuvTextures : IDisposable
             // 面のうち、フレームの部分だけを読む (デコーダの置き場をそのまま取り込むと、テクスチャはフレームより大きい。設計書 22.74)。
             // 縮めるとき (補間する) に置き場の余白が混ざらないよう、端の画素の中心より外は読まない。
             // 面のテクスチャがフレームと同じ大きさなら、端で止める (CLAMP_TO_EDGE) のと同じ値になる
-            vec2 ysize = vec2(textureSize(ty, 0));
-            vec2 c = min(uv * chroma, (vec2(csize) - 0.5) / vec2(textureSize(tu, 0)));
+            // U・V の面の位置は、テクスチャの大きさ (シェーダで分かるもの) で割って決める。chroma はフレームの部分の U・V の画素数。
+            // ANGLE で Direct3D 11 の NV12 の U・V の面を取り込むと、テクスチャは Y と同じ大きさで、左上に U・V が入っていることがある
+            vec2 ysize = vec2(textureSize(ty, 0)), csz = vec2(textureSize(tu, 0));
+            vec2 c = min(uv * chroma / csz, (vec2(csize) - 0.5) / csz);
             float y = texture(ty, min(uv * extent, extent - 0.5 / ysize)).r * scale;
             vec2 uvc;
             if (nv12 == 2) {
@@ -255,10 +257,10 @@ internal sealed unsafe class YuvTextures : IDisposable
             var (matrix, offset) = Coefficients(fullRange);
             fixed (float* mp = matrix) gl.UniformMatrix3fv(_locM, 1, 0, mp);
             gl.Uniform3f(_locOff, offset.X, offset.Y, offset.Z);
-            // U・V の面は、Y の面と同じ範囲を指すように (奇数の幅・高さでは、U・V の面の方が少し広い)
-            // 面のテクスチャがフレームより大きければ、フレームの部分だけを読む (U・V の面のテクスチャの幅は texture.W >> shiftX)
+            // U・V の面は、Y の面と同じ範囲を指すように (フレームの部分の U・V の画素数。奇数の幅・高さでは、U・V の面の方が少し広い)。
+            // シェーダはこれを U・V の面のテクスチャの大きさで割る (面のテクスチャがフレームより大きくても、フレームの部分だけを読む)
             bool padded = texture.W > 0 && texture.H > 0;
-            gl.Uniform2f(_locChroma, (float)w / (padded ? texture.W : cw << shiftX), (float)h / (padded ? texture.H : ch << shiftY));
+            gl.Uniform2f(_locChroma, (float)w / (1 << shiftX), (float)h / (1 << shiftY));
             gl.Uniform2f(_locExtent, padded ? (float)w / texture.W : 1f, padded ? (float)h / texture.H : 1f);
             gl.Uniform2i(_locCsize, cw, ch);
             gl.Uniform1f(_locScale, scale);

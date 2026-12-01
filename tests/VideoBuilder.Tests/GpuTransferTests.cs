@@ -443,12 +443,19 @@ public class GpuTransferTests
     /// 面のテクスチャがフレームより大きい (デコーダの置き場をそのまま取り込んだとき。設計書 22.74) ときも、
     /// フレームの大きさちょうどのテクスチャと画素まで同じ絵になる (余白を読まない)。FFmpeg も Direct3D 11 も使わずに、GL だけで確かめる。
     /// </summary>
+    /// <para>
+    /// chromaFullSize: U・V の面のテクスチャも Y と同じ大きさで、左上に U・V が入っている (ANGLE で Direct3D 11 の NV12 の U・V の面を取り込むと、こうなる。
+    /// WARP で確かめた)。
+    /// </para>
     [Theory]
-    [InlineData(62, 34, 1)]
-    [InlineData(62, 34, 2)]
-    [InlineData(61, 33, 1)]
-    [InlineData(61, 33, 2)]
-    public unsafe void Gpu_yuv_conversion_reads_only_the_frame_part_of_padded_planes(int fw, int fh, int mode)
+    [InlineData(62, 34, 1, false)]
+    [InlineData(62, 34, 2, false)]
+    [InlineData(61, 33, 1, false)]
+    [InlineData(61, 33, 2, false)]
+    [InlineData(62, 34, 1, true)]
+    [InlineData(62, 34, 2, true)]
+    [InlineData(61, 33, 2, true)]
+    public unsafe void Gpu_yuv_conversion_reads_only_the_frame_part_of_padded_planes(int fw, int fh, int mode, bool chromaFullSize)
     {
         using var gpu = Gpu();
         if (gpu == null) return;
@@ -464,10 +471,12 @@ public class GpuTransferTests
         for (int i = 0; i < uv.Length; i++) uv[i] = (byte)(30 + (i * 11 + i / (cw * 2) * 5) % 200);
         // 余白は目立つ値 (0 と 255) にしておく
         var py = new byte[tw * th];
-        var puv = new byte[(tw / 2) * (th / 2) * 2];
+        int ctw = chromaFullSize ? tw : tw / 2, cth = chromaFullSize ? th : th / 2;
+        var puv = new byte[ctw * cth * 2];
         Array.Fill(py, (byte)255);
         for (int r = 0; r < fh; r++) Array.Copy(y, r * fw, py, r * tw, fw);
-        for (int r = 0; r < ch; r++) Array.Copy(uv, r * cw * 2, puv, r * tw, cw * 2);
+        Array.Fill(puv, (byte)255);
+        for (int r = 0; r < ch; r++) Array.Copy(uv, r * cw * 2, puv, r * ctw * 2, cw * 2);
 
         var textures = new List<uint>();
         uint Texture(byte[] data, int w, int h, uint internalFormat, uint format)
@@ -485,7 +494,7 @@ public class GpuTransferTests
         try
         {
             uint ey = Texture(y, fw, fh, GlFunctions.R8, GlFunctions.RED), euv = Texture(uv, cw, ch, GlFunctions.RG8, GlFunctions.RG);
-            uint ty = Texture(py, tw, th, GlFunctions.R8, GlFunctions.RED), tuv = Texture(puv, tw / 2, th / 2, GlFunctions.RG8, GlFunctions.RG);
+            uint ty = Texture(py, tw, th, GlFunctions.R8, GlFunctions.RED), tuv = Texture(puv, ctw, cth, GlFunctions.RG8, GlFunctions.RG);
             gpu.Context.ResetContext();
             using var expected = yuv!.ConvertNv12PlanesForTest(ey, euv, fw, fh, mode);
             using var actual = yuv.ConvertNv12PlanesForTest(ty, tuv, fw, fh, mode, (tw, th));
