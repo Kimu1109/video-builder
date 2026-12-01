@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 
 namespace VideoBuilder.Rendering;
 
@@ -87,18 +88,46 @@ public static unsafe partial class PixelFx
     /// アンシャープマスク: pixels = pixels + (pixels − blurred) × amount。アルファはそのまま。
     /// blurred は pixels と同じ大きさ。
     /// </summary>
-    public static void Unsharp(IntPtr pixels, int rowBytes, IntPtr blurred, int blurredRowBytes, int w, int h, float amount)
+    public static void Unsharp(IntPtr pixels, int rowBytes, IntPtr blurred, int blurredRowBytes, int w, int h, float amount) =>
+        Unsharp(pixels, rowBytes, blurred, blurredRowBytes, w, h, amount, Vector128.IsHardwareAccelerated);
+
+    /// <summary>SIMD (128 ビット。x64 の SSE・ARM64 の NEON) で計算するか。どちらでも結果は同じ。テストで両方を比べる。</summary>
+    internal static void Unsharp(IntPtr pixels, int rowBytes, IntPtr blurred, int blurredRowBytes, int w, int h, float amount, bool simd)
     {
         int k = (int)MathF.Round(amount * 256);
         if (k == 0) return;
         byte* basePtr = (byte*)pixels, blurPtr = (byte*)blurred;
         PixelOps.ForBands(w, h, (y0, y1) =>
         {
+            var vk = Vector128.Create(k);
+            var round = Vector128.Create(128);
+            // アルファの成分は元のまま (BGRA の 4 つ目)
+            var alphaLane = Vector128.Create(0, 0, 0, -1);
+            var alphaIndex = Vector128.Create(3, 3, 3, 3);
             for (int y = y0; y < y1; y++)
             {
                 byte* p = basePtr + (long)y * rowBytes;
                 byte* q = blurPtr + (long)y * blurredRowBytes;
-                for (int x = 0; x < w * 4; x += 4)
+                int x = 0;
+                if (simd)
+                {
+                    // 4 画素ずつ。1 画素の 4 成分を 32 ビットに広げて、同じ整数の計算をする (掛け算が 16 ビットに収まらないため)
+                    for (; x + 16 <= w * 4; x += 16)
+                    {
+                        var (pLo, pHi) = Vector128.Widen(Vector128.Load(p + x));
+                        var (qLo, qHi) = Vector128.Widen(Vector128.Load(q + x));
+                        var (p0, p1) = Vector128.Widen(pLo);
+                        var (p2, p3) = Vector128.Widen(pHi);
+                        var (q0, q1) = Vector128.Widen(qLo);
+                        var (q2, q3) = Vector128.Widen(qHi);
+                        var r0 = Pixel(p0.AsInt32(), q0.AsInt32());
+                        var r1 = Pixel(p1.AsInt32(), q1.AsInt32());
+                        var r2 = Pixel(p2.AsInt32(), q2.AsInt32());
+                        var r3 = Pixel(p3.AsInt32(), q3.AsInt32());
+                        Vector128.Narrow(Vector128.Narrow(r0.AsUInt32(), r1.AsUInt32()), Vector128.Narrow(r2.AsUInt32(), r3.AsUInt32())).Store(p + x);
+                    }
+                }
+                for (; x < w * 4; x += 4)
                 {
                     int a = p[x + 3];
                     if (a == 0) continue;
@@ -109,6 +138,16 @@ public static unsafe partial class PixelFx
                         p[x + c] = (byte)(v < 0 ? 0 : v > a ? a : v);
                     }
                 }
+            }
+
+            // 1 画素 (B・G・R・A): v + ((v - 元のぼかし) × k + 128) >> 8 を 0〜A に収める。アルファと、A が 0 の画素はそのまま
+            Vector128<int> Pixel(Vector128<int> v, Vector128<int> blur)
+            {
+                var a = Vector128.Shuffle(v, alphaIndex);
+                var n = v + Vector128.ShiftRightArithmetic((v - blur) * vk + round, 8);
+                n = Vector128.Min(Vector128.Max(n, Vector128<int>.Zero), a);
+                var keep = alphaLane | Vector128.Equals(a, Vector128<int>.Zero);
+                return Vector128.ConditionalSelect(keep, v, n);
             }
         });
     }
