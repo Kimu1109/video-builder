@@ -65,6 +65,31 @@ public class PackagingTests
     }
 
     [Fact]
+    public void Windows_arm64_builds_x265_with_simd_instead_of_using_msys2()
+    {
+        // MSYS2 の x265 は x86_64 以外では ENABLE_ASSEMBLY=OFF で作られていて、ARM64 では NEON を使わない (とても遅い)。
+        // build.sh がソースから SIMD 付きで作り、package.yml は MSYS2 の x265 を入れない
+        var workflow = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
+        Assert.Contains("if [ \"$os\" = windows ] && [ \"$carch\" = aarch64 ]; then\n    build_x265", Script.Replace("\r\n", "\n"));
+        Assert.Contains("-DENABLE_ASSEMBLY=ON", Script);
+        Assert.DoesNotContain("-DENABLE_ASSEMBLY=OFF", Script);
+        var arm = Regex.Match(workflow, @"msystem: CLANGARM64\s+pacboy: ([^\n]+)").Groups[1].Value;
+        Assert.NotEmpty(arm);
+        Assert.DoesNotContain("x265", arm);
+        Assert.Contains("cmake:p", arm);
+        Assert.Contains("ninja:p", arm);
+    }
+
+    [Fact]
+    public void Every_package_job_checks_that_the_codecs_use_simd()
+    {
+        // linux・windows・macos のどの job でも、作った FFmpeg のコーデックが SIMD を使うことを確かめる
+        var workflow = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "package.yml"));
+        Assert.Equal(3, Regex.Matches(workflow, @"packaging/ffmpeg/check-simd\.sh ").Count);
+        Assert.True(File.Exists(Path.Combine(Root(), "packaging", "ffmpeg", "check-simd.sh")));
+    }
+
+    [Fact]
     public void Flatpak_and_the_build_script_use_the_same_ffmpeg_source()
     {
         var version = Regex.Match(Script, "FFMPEG_VERSION=\"([^\"]+)\"").Groups[1].Value;

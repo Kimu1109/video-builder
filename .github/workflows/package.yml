@@ -61,6 +61,11 @@ jobs:
             if ldd "$f" | grep -q 'not found'; then ldd "$f"; bad=1; fi
           done
           exit $bad
+      - name: Check that the codecs use SIMD
+        # x264・x265・libvpx が NEON (arm64)・SSE (x64) を使うこと (packaging/ffmpeg/check-simd.sh)。同梱したライブラリで動かす
+        run: |
+          LD_LIBRARY_PATH="$PWD/artifacts/ffmpeg-bundle/$RID" \
+            packaging/ffmpeg/check-simd.sh "artifacts/ffmpeg/$RID/bin/ffmpeg" ${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}
       - name: Smoke test with the bundled FFmpeg only
         env:
           VB_REQUIRE_FFMPEG: "1"
@@ -148,7 +153,8 @@ jobs:
 
   # Windows の x64 と arm64 (Windows on ARM・Snapdragon の PC)。arm64 は GitHub の arm64 ランナーで、エミュレーションなしで作る。
   # arm64 は MSYS2 の CLANGARM64 で作る。NVENC・AMF は ARM64 の Windows にないので入れない
-  # (GPU は D3D11VA・D3D12VA でのデコードと、Media Foundation のエンコーダで使う。packaging/ffmpeg/build.sh)
+  # (GPU は D3D11VA・D3D12VA でのデコードと、Media Foundation のエンコーダで使う。packaging/ffmpeg/build.sh)。
+  # arm64 の x265 は、MSYS2 のものが SIMD なしなので build.sh がソースから作る (そのための cmake・ninja を入れ、MSYS2 の x265 は入れない)
   windows:
     strategy:
       fail-fast: false
@@ -161,7 +167,7 @@ jobs:
           - runner: windows-11-arm
             rid: win-arm64
             msystem: CLANGARM64
-            pacboy: toolchain:p pkgconf:p x264:p x265:p libvpx:p dav1d:p opus:p
+            pacboy: toolchain:p pkgconf:p cmake:p ninja:p x264:p libvpx:p dav1d:p opus:p
     runs-on: ${{ matrix.runner }}
     env:
       RID: ${{ matrix.rid }}
@@ -208,6 +214,9 @@ jobs:
               echo "$encoders" | grep -q " $e " || { echo "$e がありません" >&2; exit 1; }
             done
           fi
+      - name: Check that the codecs use SIMD
+        # x264・x265・libvpx が NEON (arm64)・SSE (x64) を使うこと (packaging/ffmpeg/check-simd.sh)
+        run: packaging/ffmpeg/check-simd.sh "$(cygpath -u "$RUNNER_TEMP")/ffmpeg/bin/ffmpeg.exe" ${{ matrix.rid == 'win-arm64' && 'aarch64' || 'x86_64' }}
       - name: Smoke test with the bundled FFmpeg only
         # MSYS2 の PATH を使わない (同梱したものだけで読み込めることを確かめる)
         shell: pwsh
@@ -258,6 +267,8 @@ jobs:
         run: |
           bad=$(otool -L artifacts/ffmpeg-bundle/${{ matrix.rid }}/*.dylib | grep -vE ':$|@loader_path/|/usr/lib/|/System/' || true)
           if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
+      - name: Check that the codecs use SIMD
+        run: packaging/ffmpeg/check-simd.sh "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" ${{ matrix.rid == 'osx-arm64' && 'aarch64' || 'x86_64' }}
       - name: Smoke test with the bundled FFmpeg only
         env:
           VB_REQUIRE_FFMPEG: "1"
