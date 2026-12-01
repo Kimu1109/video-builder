@@ -1,3 +1,4 @@
+using System.Runtime.Intrinsics;
 using SkiaSharp;
 
 namespace VideoBuilder.Rendering;
@@ -66,7 +67,13 @@ public static unsafe class PixelOps
     /// 4x5 のカラーマトリクス (RGBA の順, 平行移動は 0..1) を、その場で適用する。
     /// 計算は Skia の SKColorFilter.CreateColorMatrix と同じく、乗算済みアルファを戻してから行う。
     /// </summary>
-    public static void ColorMatrix(IntPtr pixels, int width, int height, int rowBytes, float[] m)
+    public static void ColorMatrix(IntPtr pixels, int width, int height, int rowBytes, float[] m) =>
+        ColorMatrix(pixels, width, height, rowBytes, m, Vector128.IsHardwareAccelerated);
+
+    /// <summary>
+    /// SIMD (128 ビット。x64 の SSE・ARM64 の NEON) で計算するか。どちらでも結果は同じ。テストで両方を比べる。
+    /// </summary>
+    internal static void ColorMatrix(IntPtr pixels, int width, int height, int rowBytes, float[] m, bool simd)
     {
         bool diagonal = m[1] == 0 && m[2] == 0 && m[5] == 0 && m[7] == 0 && m[10] == 0 && m[11] == 0;
         byte* basePtr = (byte*)pixels;
@@ -121,6 +128,37 @@ public static unsafe class PixelOps
             {
                 byte* p = basePtr + (long)y * rowBytes;
                 byte* end = p + (long)width * 4;
+                if (simd)
+                {
+                    // 4 画素ずつ。4 つとも不透明なら、同じ整数の計算をまとめて行う (透明な部分のある組は、下の 1 画素ずつの計算で)
+                    var mask = Vector128.Create(0xFF);
+                    var opaque = Vector128.Create(unchecked((int)0xFF000000));
+                    Vector128<int> v0 = Vector128.Create(c0), v1 = Vector128.Create(c1), v2 = Vector128.Create(c2), vk0 = Vector128.Create(k0);
+                    Vector128<int> v5 = Vector128.Create(c5), v6 = Vector128.Create(c6), v7 = Vector128.Create(c7), vk1 = Vector128.Create(k1);
+                    Vector128<int> v10 = Vector128.Create(c10), v11 = Vector128.Create(c11), v12 = Vector128.Create(c12), vk2 = Vector128.Create(k2);
+                    Vector128<int> zero = Vector128<int>.Zero, max = Vector128.Create(255);
+                    for (; p + 16 <= end; p += 16)
+                    {
+                        var px = Vector128.Load((int*)p);
+                        if (!Vector128.EqualsAll(px & opaque, opaque)) { MatrixPixels(p, p + 16); continue; }
+                        var b = px & mask;
+                        var g = Vector128.ShiftRightLogical(px, 8) & mask;
+                        var r = Vector128.ShiftRightLogical(px, 16) & mask;
+                        var nr = Vector128.ShiftRightArithmetic(v0 * r + v1 * g + v2 * b + vk0, Shift);
+                        var ng = Vector128.ShiftRightArithmetic(v5 * r + v6 * g + v7 * b + vk1, Shift);
+                        var nb = Vector128.ShiftRightArithmetic(v10 * r + v11 * g + v12 * b + vk2, Shift);
+                        nr = Vector128.Min(Vector128.Max(nr, zero), max);
+                        ng = Vector128.Min(Vector128.Max(ng, zero), max);
+                        nb = Vector128.Min(Vector128.Max(nb, zero), max);
+                        (nb | Vector128.ShiftLeft(ng, 8) | Vector128.ShiftLeft(nr, 16) | opaque).Store((int*)p);
+                    }
+                }
+                MatrixPixels(p, end);
+            }
+
+            // 1 画素ずつ (SIMD を使わないとき・行の残り・透明な部分のある組)
+            void MatrixPixels(byte* p, byte* end)
+            {
                 for (; p < end; p += 4)
                 {
                     int a = p[3];
