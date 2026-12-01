@@ -175,6 +175,19 @@ public unsafe class GpuD3D11FramesTests
     [System.Runtime.InteropServices.DllImport("d3d12.dll")]
     private static extern int D3D12CreateDevice(IntPtr adapter, int minimumFeatureLevel, Guid* riid, IntPtr* device);
 
+    /// <summary>DXGI のアダプタの名前と LUID (IDXGIAdapter::GetDesc (8))。</summary>
+    private static string AdapterName(IntPtr adapter)
+    {
+        if (adapter == IntPtr.Zero) return "(なし)";
+        var desc = stackalloc byte[512];
+        int hr = ((delegate* unmanaged[Stdcall]<IntPtr, byte*, int>)(*(IntPtr**)adapter)[8])(adapter, desc);
+        if (hr < 0) return $"(GetDesc 0x{hr:X8})";
+        string name = new string((char*)desc).TrimEnd('\0');
+        // DXGI_ADAPTER_DESC: Description[128] (256 バイト), VendorId, DeviceId, SubSysId, Revision (16), 3 つの SIZE_T (24), LUID (8)
+        long luid = *(long*)(desc + 256 + 16 + 24);
+        return $"{name} (LUID 0x{luid:X})";
+    }
+
     /// <summary>Direct3D 11 のデバイスの DXGI のアダプタ (IDXGIDevice::GetAdapter)。使い終えたら Release。</summary>
     private static IntPtr AdapterOf(IntPtr d3d11Device)
     {
@@ -203,7 +216,14 @@ public unsafe class GpuD3D11FramesTests
         IntPtr adapter = AdapterOf(gpu.D3DDevice), d3d12 = IntPtr.Zero, resource = IntPtr.Zero, context = IntPtr.Zero, pattern = IntPtr.Zero;
         var iid = new Guid("189819f1-1db6-4b57-be54-1821339b85f7");   // ID3D12Device
         int created;
-        try { IntPtr dev; created = D3D12CreateDevice(adapter, 0xb000 /* 11_0 */, &iid, &dev); d3d12 = created < 0 ? IntPtr.Zero : dev; }
+        // 調べる: 描画のデバイスのアダプタと、そのアダプタを指定して作った Direct3D 11 のデバイス (開けない理由の切り分け)
+        IntPtr explicitD3D11 = IntPtr.Zero;
+        try
+        {
+            IntPtr dev; created = D3D12CreateDevice(adapter, 0xb000 /* 11_0 */, &iid, &dev); d3d12 = created < 0 ? IntPtr.Zero : dev;
+            Console.WriteLine($"adapter: {AdapterName(adapter)} / 描画のデバイスの LUID 0x{gpu.DeviceLuid:X}");
+            if (created >= 0) explicitD3D11 = DxgiAdapters.CreateDevice(adapter, out _);
+        }
         catch (DllNotFoundException) { created = -1; }
         finally { D3D11.Release(adapter); }
         if (created < 0)
@@ -252,9 +272,12 @@ public unsafe class GpuD3D11FramesTests
                     else
                     {
                         int o = D3D11.OpenSharedTexture1(gpu.D3DDevice, ph, out var t);
-                        D3D11.CloseHandle(ph);
                         D3D11.Release(t);
-                        result = $"開く 0x{o:X8}";
+                        IntPtr t2 = IntPtr.Zero;
+                        int o2 = explicitD3D11 == IntPtr.Zero ? -1 : D3D11.OpenSharedTexture1(explicitD3D11, ph, out t2);
+                        D3D11.Release(t2);
+                        D3D11.CloseHandle(ph);
+                        result = $"開く 0x{o:X8} / アダプタを指定して作ったデバイスで 0x{o2:X8}";
                     }
                     D3D12.Release(probe);
                 }
@@ -330,6 +353,7 @@ public unsafe class GpuD3D11FramesTests
             D3D11.Release(context);
             D3D12.Release(resource);
             D3D12.Release(d3d12);
+            DxgiAdapters.Release(explicitD3D11);
             gpu.Context.ResetContext();
         }
     }
