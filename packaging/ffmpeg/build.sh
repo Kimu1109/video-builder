@@ -16,6 +16,7 @@
 # THIRD_PARTY_NOTICES.md と設計書 22.33・22.34 を参照。
 #
 # 必要なもの:
+#   Ubuntu 22.04 では dav1d が古い (0.9.2。FFmpeg 9 は 1.0.0 以上) ので、先に packaging/dav1d/build.sh --prefix /usr/local で作る
 #   Ubuntu 22.04 / 24.04 : build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libffmpeg-nvenc-dev
 #                  libva-dev libdrm-dev (VAAPI。libva は同梱せず、利用者の環境のものを使う。GPU のドライバと組で動くため)
 #                  (--bundle のときは patchelf も)
@@ -234,7 +235,12 @@ bundle_linux() {
       # usrmerge の環境では /lib と /usr/lib のどちらで登録されているか分からないので両方を試す
       pkg="$(dpkg-query -S "$real" 2>/dev/null || dpkg-query -S "/usr${real#/usr}" 2>/dev/null || dpkg-query -S "${real#/usr}" 2>/dev/null || true)"
       pkg="${pkg%%:*}"
-      [ -n "$pkg" ] || { echo "$(basename "$f") のパッケージが分かりません" >&2; exit 1; }
+      if [ -z "$pkg" ]; then
+        # ディストリのパッケージでないもの (22.04 のランナーで /usr/local に作った dav1d など)。ソースは sources.sh が別に入れる
+        [[ "$real" == /usr/local/* ]] || { echo "$(basename "$f") のパッケージが分かりません" >&2; exit 1; }
+        echo "unpackaged - $(basename "$f")" >> "$out"
+        continue
+      fi
       dpkg-query -W -f='${source:Package} ${source:Version} '"$(basename "$f")"'\n' "$pkg" >> "$out"
     done
     sort -u -o "$out" "$out"
