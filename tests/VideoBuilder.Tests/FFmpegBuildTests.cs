@@ -16,7 +16,7 @@ public unsafe class FFmpegBuildTests
         Assert.True(FFmpegLoader.EnsureLoaded(), FFmpegLoader.Error);
         Assert.StartsWith(FFmpegLoader.RequiredMajor + ".", FFmpegLoader.Version);
         Assert.Contains("GPL version 3", FFmpegLoader.License);
-        foreach (var name in new[] { "libx264", "libx265", "libvpx-vp9", "libopus", "aac" })
+        foreach (var name in new[] { "libx264", "libx265", "libvpx-vp9", "libopus", "aac", "libmp3lame" })
             Assert.True(ffmpeg.avcodec_find_encoder_by_name(name) != null, $"エンコーダ {name} がありません");
         Assert.True(ffmpeg.avcodec_find_decoder_by_name("libdav1d") != null, "デコーダ libdav1d がありません");
     }
