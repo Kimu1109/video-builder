@@ -24,10 +24,11 @@ public sealed class ConverterWindow : Window
     /// <summary>開いていれば前に出し、なければ開く。files は一覧に足す。</summary>
     public static ConverterWindow ShowOrActivate(IEnumerable<string>? files = null)
     {
-        if (_open == null) new ConverterWindow().Show();   // コンストラクタで _open になる
-        else _open.Activate();
-        if (files != null) _open.AddFiles(files);
-        return _open;
+        var window = _open;
+        if (window == null) { window = new ConverterWindow(); window.Show(); }   // コンストラクタで _open になる
+        else window.Activate();
+        if (files != null) window.AddFiles(files);
+        return window;
     }
 
     private readonly ConvertSettings _s;
@@ -270,7 +271,7 @@ public sealed class ConverterWindow : Window
         tabs.Items.Add(new TabItem { Header = "映像", Content = videoTab });
         tabs.Items.Add(new TabItem { Header = "音声", Content = audioTab });
         tabs.Items.Add(new TabItem { Header = "切り出し・その他", Content = otherTab });
-        foreach (TabItem t in tabs.Items) t.FontSize = 13;
+        foreach (var t in tabs.Items.OfType<TabItem>()) t.FontSize = 13;
 
         // ---------------- 出力先 ----------------
         _browse = new IconButton("FolderOpen", "出力先のフォルダを選ぶ", flat: false) { Margin = new Thickness(4, 0, 0, 0) };
