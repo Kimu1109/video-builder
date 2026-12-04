@@ -6,6 +6,7 @@
 # --prefix  : make install する場所 (CI・開発用。Linux・macOS は <prefix>/lib、Windows は <prefix>/bin を VIDEO_BUILDER_FFMPEG に指定する)
 # --bundle  : 配布物に入れるライブラリを <同梱先> に集める (発行したアプリの ffmpeg フォルダにする)。
 #             FFmpeg のライブラリと、それが使うコーデックのライブラリ (x264・x265 など) を写し、同じフォルダから互いを見つけられるようにする。
+#             ffmpeg・ffprobe コマンドも写す (アプリの「動画の変換」ツールが使う。同じフォルダのライブラリを読む)。
 #               Linux  : RPATH を $ORIGIN にする (patchelf が要る)
 #               macOS  : 参照先を @loader_path にして、署名し直す (ad-hoc。install_name_tool・codesign は Xcode のコマンドラインツール)
 #               Windows: 必要な DLL を写すだけ (読み込むときに FFmpegLoader が SetDllDirectory でこのフォルダを足す)
@@ -17,13 +18,13 @@
 #
 # 必要なもの:
 #   Ubuntu 22.04 では dav1d が古い (0.9.2。FFmpeg 9 は 1.0.0 以上) ので、先に packaging/dav1d/build.sh --prefix /usr/local で作る
-#   Ubuntu 22.04 / 24.04 : build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libffmpeg-nvenc-dev
+#   Ubuntu 22.04 / 24.04 : build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libmp3lame-dev libffmpeg-nvenc-dev
 #                  libva-dev libdrm-dev (VAAPI。libva は同梱せず、利用者の環境のものを使う。GPU のドライバと組で動くため)
 #                  (--bundle のときは patchelf も)
-#   macOS        : Xcode のコマンドラインツール、Homebrew の nasm pkgconf x264 x265 libvpx dav1d opus
-#   Windows      : MSYS2 の UCRT64 環境で、mingw-w64-ucrt-x86_64-{toolchain,nasm,pkgconf,x264,x265,libvpx,dav1d,opus,ffnvcodec-headers,amf-headers}
+#   macOS        : Xcode のコマンドラインツール、Homebrew の nasm pkgconf x264 x265 libvpx dav1d opus lame
+#   Windows      : MSYS2 の UCRT64 環境で、mingw-w64-ucrt-x86_64-{toolchain,nasm,pkgconf,x264,x265,libvpx,dav1d,opus,lame,ffnvcodec-headers,amf-headers}
 #                  と make diffutils curl xz。UCRT64 のシェルから実行する
-#   Windows ARM64: MSYS2 の CLANGARM64 環境で、mingw-w64-clang-aarch64-{toolchain,pkgconf,cmake,ninja,x264,libvpx,dav1d,opus}
+#   Windows ARM64: MSYS2 の CLANGARM64 環境で、mingw-w64-clang-aarch64-{toolchain,pkgconf,cmake,ninja,x264,libvpx,dav1d,opus,lame}
 #                  と make diffutils curl xz。CLANGARM64 のシェルから、ARM64 の Windows の上で実行する
 #                  (NVENC・AMF・nasm は要らない。GPU は D3D11VA・D3D12VA・Media Foundation で使う)
 #                  x265 は MSYS2 のものを使わず、ここでソースから作る (下の X265_VERSION。cmake・ninja はそのため)
@@ -46,6 +47,7 @@ CONFIGURE_FLAGS=(
   --enable-gpl --enable-version3
   --enable-libx264 --enable-libx265
   --enable-libvpx --enable-libdav1d --enable-libopus
+  --enable-libmp3lame
 )
 
 # macOS だけに足す設定: Homebrew の X11 のライブラリ (libxcb など) を見つけて画面取り込みを有効にしてしまい、
@@ -71,7 +73,10 @@ WINDOWS_X64_FLAGS=(--enable-ffnvcodec --enable-nvdec --enable-nvenc --enable-amf
 LINUX_FLAGS=(--enable-vaapi --enable-libdrm --enable-v4l2-m2m --enable-ffnvcodec --enable-nvdec --enable-nvenc)
 
 # Linux の --bundle で写すライブラリ (ファイル名の先頭)。libc や GPU のドライバ (libva・libdrm) などは利用者の環境のものを使う
-BUNDLE_PATTERN='^(libavcodec|libavformat|libavutil|libavfilter|libavdevice|libswscale|libswresample|libx264|libx265|libvpx|libdav1d|libopus|libnuma)\.so'
+BUNDLE_PATTERN='^(libavcodec|libavformat|libavutil|libavfilter|libavdevice|libswscale|libswresample|libx264|libx265|libvpx|libdav1d|libopus|libmp3lame|libnuma)\.so'
+
+# --bundle で一緒に写すコマンド (ffplay は写さない)
+PROGRAMS="ffmpeg ffprobe"
 
 prefix="" bundle=""
 while [ $# -gt 0 ]; do
@@ -162,6 +167,10 @@ if [ ! -f "$licenses/CONFIGURATION.txt" ]; then
   fi
   extra=()
   [ "$os" = macos ] && extra=("${MACOS_FLAGS[@]}")
+  # Homebrew の LAME は pkg-config の設定 (.pc) を入れないので、configure がヘッダとライブラリを探せるよう、場所を教える
+  if [ "$os" = macos ] && lame_prefix="$(brew --prefix lame 2>/dev/null)" && [ -d "$lame_prefix/include" ]; then
+    extra+=(--extra-cflags="-I$lame_prefix/include" --extra-ldflags="-L$lame_prefix/lib")
+  fi
   [ "$os" = windows ] && extra=("${WINDOWS_FLAGS[@]}")
   [ "$os" = windows ] && [ "$carch" = x86_64 ] && extra+=("${WINDOWS_X64_FLAGS[@]}")
   [ "$os" = linux ] && extra=("${LINUX_FLAGS[@]}")
@@ -226,6 +235,12 @@ bundle_linux() {
       [[ "$f" == "$prefix"/* ]] || system+=("$f")
     fi
   done
+  # ffmpeg・ffprobe コマンド (「動画の変換」ツールが使う)。同梱したライブラリを $ORIGIN から読む
+  for name in $PROGRAMS; do
+    cp -L "$prefix/bin/$name" "$bundle/$name"
+    chmod 755 "$bundle/$name"
+    patchelf --set-rpath '$ORIGIN' "$bundle/$name"
+  done
   # 同梱した x264・x265 などが、ディストリのどのソースパッケージから来たかを残す (GPL のソースを配るため。packaging/release/sources.sh)
   if command -v dpkg-query >/dev/null; then
     local out="$bundle/licenses/system-packages.txt" pkg real
@@ -268,21 +283,23 @@ bundle_macos() {
   for f in "$prefix"/lib/lib*.dylib; do
     [[ "$(basename "$f")" =~ ^lib[a-z0-9_]+\.[0-9]+\.dylib$ ]] && queue+=("$f")
   done
+  # ffmpeg・ffprobe コマンドも (「動画の変換」ツールが使う)
+  for name in $PROGRAMS; do queue+=("$prefix/bin/$name"); done
   while [ ${#queue[@]} -gt 0 ]; do
     f="${queue[0]}"; queue=("${queue[@]:1}")
     name="$(basename "$f")"
     case "$seen" in *" $name "*) continue ;; esac
     seen="$seen$name "
     cp -L "$f" "$bundle/$name"
-    chmod 644 "$bundle/$name"
+    if [[ "$name" == *.dylib ]]; then chmod 644 "$bundle/$name"; else chmod 755 "$bundle/$name"; fi
     for ref in $(mac_deps "$f"); do
       path="$(mac_resolve "$ref" "$f")"
       queue+=("$path")
     done
   done
   # 参照先を @loader_path (同じフォルダ) に書き換え、書き換えで壊れた署名を付け直す
-  for f in "$bundle"/*.dylib; do
-    install_name_tool -id "@loader_path/$(basename "$f")" "$f"
+  for f in "$bundle"/*.dylib $(for name in $PROGRAMS; do echo "$bundle/$name"; done); do
+    [[ "$f" == *.dylib ]] && install_name_tool -id "@loader_path/$(basename "$f")" "$f"
     for ref in $(mac_deps "$f"); do
       [ "$ref" = "@loader_path/$(basename "$ref")" ] && continue
       install_name_tool -change "$ref" "@loader_path/$(basename "$ref")" "$f"
@@ -300,6 +317,8 @@ bundle_windows() {
   # llvm-objdump はどの CPU の DLL も読めるので先に使う (CLANGARM64 にある。UCRT64 は binutils の objdump)
   objdump="$(command -v llvm-objdump || command -v objdump)" || { echo "--bundle には objdump が要ります" >&2; exit 1; }
   for f in "$prefix"/bin/*.dll; do queue+=("$f"); done
+  # ffmpeg.exe・ffprobe.exe (「動画の変換」ツールが使う)。DLL は exe と同じフォルダから読まれる
+  for name in $PROGRAMS; do queue+=("$prefix/bin/$name.exe"); done
   while [ ${#queue[@]} -gt 0 ]; do
     f="${queue[0]}"; queue=("${queue[@]:1}")
     name="$(basename "$f")"

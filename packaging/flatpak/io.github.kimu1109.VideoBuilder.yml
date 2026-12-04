@@ -71,6 +71,19 @@ modules:
         url: https://bitbucket.org/multicoreware/x265_git/downloads/x265_4.2.tar.gz
         sha256: 40b1ea0453e0309f0eba934e0ddf533f8f6295966679e8894e8f1c1c8d5e1210
 
+  # MP3 のエンコーダ (LGPL-2.0-or-later)。「動画の変換」ツールの MP3 の出力に使う
+  - name: lame
+    config-opts:
+      - --disable-static
+      - --disable-frontend
+      - --disable-decoder
+    cleanup:
+      - /share/doc
+    sources:
+      - type: archive
+        url: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+        sha256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+
   # NVENC・NVDEC (NVIDIA) のヘッダ (MIT)。FFmpeg が実行時にドライバを読み込む。
   # 13.x は新しいドライバ (570 以降) でないと NVENC が使えないので 12.1 にする (package.yml・Ubuntu 24.04 と同じ)
   - name: nv-codec-headers
@@ -97,6 +110,7 @@ modules:
       - --enable-libvpx
       - --enable-libdav1d
       - --enable-libopus
+      - --enable-libmp3lame
       # ---- ここまで ----
       # ---- packaging/ffmpeg/build.sh の LINUX_FLAGS と同じにする (GPU でのデコード・エンコード) ----
       - --enable-vaapi
@@ -106,7 +120,7 @@ modules:
       - --enable-nvdec
       - --enable-nvenc
       # ---- ここまで (Linux) ----
-      - --disable-programs   # ffmpeg コマンドは使わない
+      - --disable-ffplay   # ffmpeg・ffprobe コマンドは「動画の変換」ツールが使う (/app/bin)。ffplay は使わない
     post-install:
       - install -Dm644 COPYING.GPLv3 /app/share/licenses/ffmpeg/COPYING.GPLv3
       - install -Dm644 LICENSE.md /app/share/licenses/ffmpeg/LICENSE.md

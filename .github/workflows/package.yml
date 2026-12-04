@@ -58,7 +58,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Install codec libraries
         # file・desktop-file-utils は appimagetool が使う。xvfb は発行したアプリを起動して確かめるのに使う
-        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libopus-dev libva-dev libdrm-dev patchelf file desktop-file-utils xvfb meson ninja-build
+        run: sudo apt-get update && sudo apt-get install -y build-essential nasm pkg-config libx264-dev libx265-dev libvpx-dev libopus-dev libmp3lame-dev libva-dev libdrm-dev patchelf file desktop-file-utils xvfb meson ninja-build
       - name: Build dav1d
         # 22.04 の libdav1d は 0.9.2 で、FFmpeg 9 は 1.0.0 以上を求めるので、ソースから作って /usr/local に入れる (FFmpeg の --bundle が同梱する)
         run: |
@@ -88,6 +88,12 @@ jobs:
             if ldd "$f" | grep -q 'not found'; then ldd "$f"; bad=1; fi
           done
           exit $bad
+      - name: Check that the bundled ffmpeg command runs on its own
+        # 「動画の変換」ツールが使う ffmpeg・ffprobe が、同梱したライブラリだけで動き、MP3 (LAME) を出力できること
+        run: |
+          bundle="$PWD/artifacts/ffmpeg-bundle/$RID"
+          env -u LD_LIBRARY_PATH "$bundle/ffprobe" -hide_banner -version | head -n 1
+          env -u LD_LIBRARY_PATH "$bundle/ffmpeg" -hide_banner -encoders | grep -q ' libmp3lame ' || { echo "libmp3lame がありません" >&2; exit 1; }
       - name: Check that the codecs use SIMD
         # x264・x265・libvpx が NEON (arm64)・SSE (x64) を使うこと (packaging/ffmpeg/check-simd.sh)。同梱したライブラリで動かす
         run: |
@@ -221,11 +227,11 @@ jobs:
           - runner: windows-latest
             rid: win-x64
             msystem: UCRT64
-            pacboy: toolchain:p nasm:p pkgconf:p x264:p x265:p libvpx:p dav1d:p opus:p amf-headers:p libvpl:p
+            pacboy: toolchain:p nasm:p pkgconf:p x264:p x265:p libvpx:p dav1d:p opus:p lame:p amf-headers:p libvpl:p
           - runner: windows-11-arm
             rid: win-arm64
             msystem: CLANGARM64
-            pacboy: toolchain:p pkgconf:p cmake:p ninja:p x264:p libvpx:p dav1d:p opus:p
+            pacboy: toolchain:p pkgconf:p cmake:p ninja:p x264:p libvpx:p dav1d:p opus:p lame:p
     runs-on: ${{ matrix.runner }}
     env:
       RID: ${{ matrix.rid }}
@@ -266,6 +272,9 @@ jobs:
           echo "$encoders" | grep -E '_(mf|nvenc|qsv|amf) ' || true
           echo "$hwaccels" | grep -qx d3d11va || { echo "d3d11va がありません" >&2; exit 1; }
           echo "$encoders" | grep -q ' h264_mf ' || { echo "h264_mf がありません" >&2; exit 1; }
+          # 「動画の変換」ツールの MP3 の出力 (LAME) と、同梱した ffmpeg.exe・ffprobe.exe
+          echo "$encoders" | grep -q ' libmp3lame ' || { echo "libmp3lame がありません" >&2; exit 1; }
+          for e in ffmpeg.exe ffprobe.exe; do [ -f "artifacts/ffmpeg-bundle/$RID/$e" ] || { echo "$e を同梱していません" >&2; exit 1; }; done
           echo "$hwaccels" | grep -qx d3d12va || { echo "d3d12va がありません" >&2; exit 1; }
           # x64 は NVIDIA・AMD・Intel の GPU のエンコーダも (build.sh の WINDOWS_X64_FLAGS)
           if [ "$RID" = win-x64 ]; then
@@ -368,13 +377,16 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Install codec libraries
-        run: brew install nasm pkgconf x264 x265 libvpx dav1d opus
+        run: brew install nasm pkgconf x264 x265 libvpx dav1d opus lame
       - name: Build FFmpeg
         run: packaging/ffmpeg/build.sh --prefix "$RUNNER_TEMP/ffmpeg" --bundle "artifacts/ffmpeg-bundle/${{ matrix.rid }}"
       - name: Check that the bundle refers only to itself and the OS
         run: |
-          bad=$(otool -L artifacts/ffmpeg-bundle/${{ matrix.rid }}/*.dylib | grep -vE ':$|@loader_path/|/usr/lib/|/System/' || true)
+          bundle=artifacts/ffmpeg-bundle/${{ matrix.rid }}
+          bad=$(otool -L "$bundle"/*.dylib "$bundle/ffmpeg" "$bundle/ffprobe" | grep -vE ':$|@loader_path/|/usr/lib/|/System/' || true)
           if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
+          # 「動画の変換」ツールが使う ffmpeg コマンドが、同梱したライブラリで動き、MP3 (LAME) を出力できること
+          "$bundle/ffmpeg" -hide_banner -encoders | grep -q ' libmp3lame ' || { echo "libmp3lame がありません" >&2; exit 1; }
       - name: Check that the codecs use SIMD
         run: packaging/ffmpeg/check-simd.sh "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" ${{ matrix.rid == 'osx-arm64' && 'aarch64' || 'x86_64' }}
       - name: Smoke test with the bundled FFmpeg only
