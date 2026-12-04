@@ -167,6 +167,10 @@ if [ ! -f "$licenses/CONFIGURATION.txt" ]; then
   fi
   extra=()
   [ "$os" = macos ] && extra=("${MACOS_FLAGS[@]}")
+  # Homebrew の LAME は pkg-config の設定 (.pc) を入れないので、configure がヘッダとライブラリを探せるよう、場所を教える
+  if [ "$os" = macos ] && lame_prefix="$(brew --prefix lame 2>/dev/null)" && [ -d "$lame_prefix/include" ]; then
+    extra+=(--extra-cflags="-I$lame_prefix/include" --extra-ldflags="-L$lame_prefix/lib")
+  fi
   [ "$os" = windows ] && extra=("${WINDOWS_FLAGS[@]}")
   [ "$os" = windows ] && [ "$carch" = x86_64 ] && extra+=("${WINDOWS_X64_FLAGS[@]}")
   [ "$os" = linux ] && extra=("${LINUX_FLAGS[@]}")
