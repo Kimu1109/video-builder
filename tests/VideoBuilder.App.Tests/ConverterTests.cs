@@ -84,7 +84,7 @@ public class ConverterTests
             w.AddFiles(new[] { dir });
             await WaitUntil(() => w.Items.All(i => i.State != ItemState.Probing));
             Assert.Single(w.Items);
-            w.SelectPreset("MP4 (H.264) - 720p に縮めて小さく");
+            w.SelectPreset("MP4 (H.264) - 720p にする");
             w.Settings.Resolution = 360;   // 速く終わるように
             Pump();
             Assert.Contains("clip_converted.mp4", w.Summary);
