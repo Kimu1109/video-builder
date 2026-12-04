@@ -34,6 +34,13 @@ public sealed class ConvertSettings
     /// <summary>2 パスでエンコードする (ビットレート・ファイルサイズを指定したとき。対応しているエンコーダだけ)。</summary>
     public bool TwoPass { get; set; }
     /// <summary>
+    /// H.264・H.265 は、使える GPU のエンコーダ (NVENC・Quick Sync・AMF・VideoToolbox・VAAPI・Media Foundation) で速く変換する。
+    /// 同じ大きさならソフトウェア (x264・x265) より少し画質が落ちる。2 パスのときは使わない (GPU のエンコーダは 2 パスにできない)。
+    /// </summary>
+    public bool UseGpu { get; set; }
+    /// <summary>ファイルサイズを指定したとき、ビットレートが足りなければ解像度を自動で下げる (ConvertCommand.Resolve)。</summary>
+    public bool AutoDownscale { get; set; }
+    /// <summary>
     /// 解像度。0 = 元のまま、正の数 = 短い辺をこの長さに (縦横比を保つ。元より大きくはしない)、-1 = Width × Height を指定。
     /// </summary>
     public int Resolution { get; set; }

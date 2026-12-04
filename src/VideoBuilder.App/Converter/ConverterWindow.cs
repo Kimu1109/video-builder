@@ -61,6 +61,8 @@ public sealed class ConverterWindow : Window
     private readonly NumberBox _bitrate = new() { Minimum = 50, Maximum = 500_000, Decimals = 0, Width = 100, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly NumberBox _size = new() { Minimum = 0.1, Maximum = 1_000_000, Decimals = 1, Width = 100, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly CheckBox _twoPass = new() { Content = "2 パスでエンコードする (時間は 2 倍かかるが、狙った大きさに近くなる)" };
+    private readonly CheckBox _autoDownscale = new() { Content = "大きさに収まらなければ解像度を自動で下げる" };
+    private readonly CheckBox _useGpu = new() { Content = "GPU のエンコーダが使えれば使う (とても速い。同じ大きさなら少し画質が落ちる)" };
     private readonly Choice<EncodeSpeed> _speed = new();
     private readonly Choice<int> _resolution = new();
     private readonly NumberBox _width = new() { Minimum = 16, Maximum = 16384, Decimals = 0, Width = 72 };
@@ -70,7 +72,7 @@ public sealed class ConverterWindow : Window
     private readonly Choice<int> _rotate = new();
     private readonly CheckBox _flip = new() { Content = "左右反転" };
     private readonly CheckBox _deinterlace = new() { Content = "インターレース解除" };
-    private readonly Control _qualityRow, _bitrateRow, _sizeRow, _customSizeRow, _twoPassRow;
+    private readonly Control _qualityRow, _bitrateRow, _sizeRow, _customSizeRow, _twoPassRow, _autoDownscaleRow, _useGpuRow;
     private readonly StackPanel _videoPanel = new() { Spacing = 6 };
     private readonly StackPanel _videoEncodePanel = new() { Spacing = 6 };
     private readonly TextBlock _videoNote = Note();
@@ -193,6 +195,8 @@ public sealed class ConverterWindow : Window
         _bitrate.Committed += v => { _s.VideoBitrate = (int)v; Changed(); };
         _size.Committed += v => { _s.TargetSizeMB = v; Changed(); };
         _twoPass.IsCheckedChanged += (_, _) => { if (_loading) return; _s.TwoPass = _twoPass.IsChecked == true; Changed(); };
+        _autoDownscale.IsCheckedChanged += (_, _) => { if (_loading) return; _s.AutoDownscale = _autoDownscale.IsChecked == true; Changed(); };
+        _useGpu.IsCheckedChanged += (_, _) => { if (_loading) return; _s.UseGpu = _useGpu.IsChecked == true; Changed(); };
         _speed.Set(new[] { ("速い (ファイルが少し大きい)", EncodeSpeed.Fast), ("標準", EncodeSpeed.Normal), ("遅い (同じ画質で小さくなる)", EncodeSpeed.Slow) }, _s.Speed);
         _speed.Changed += () => { _s.Speed = _speed.Value; Changed(); };
         _resolution.Set(new[]
@@ -221,7 +225,9 @@ public sealed class ConverterWindow : Window
         transform.Children.AddRange(new Control[] { _flip, _deinterlace });
         var left = new StackPanel { Spacing = 6 };
         _twoPassRow = Row("", _twoPass);
-        left.Children.AddRange(new[] { Row("コーデック", _videoCodec.Box), Row("品質の指定", _rateMode.Box), _qualityRow, _bitrateRow, _sizeRow, _twoPassRow, Row("速度", _speed.Box) });
+        _autoDownscaleRow = Row("", _autoDownscale);
+        _useGpuRow = Row("", _useGpu);
+        left.Children.AddRange(new[] { Row("コーデック", _videoCodec.Box), Row("品質の指定", _rateMode.Box), _qualityRow, _bitrateRow, _sizeRow, _twoPassRow, _autoDownscaleRow, Row("速度", _speed.Box), _useGpuRow });
         var right = new StackPanel { Spacing = 6 };
         right.Children.AddRange(new[] { Row("解像度", _resolution.Box), _customSizeRow, Row("フレームレート", _fps.Box), Row("回転", _rotate.Box), Row("", transform) });
         var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,24,*") };
@@ -460,6 +466,8 @@ public sealed class ConverterWindow : Window
         _bitrate.Value = _s.VideoBitrate;
         _size.Value = _s.TargetSizeMB;
         _twoPass.IsChecked = _s.TwoPass;
+        _autoDownscale.IsChecked = _s.AutoDownscale;
+        _useGpu.IsChecked = _s.UseGpu;
         _speed.Value = _s.Speed;
         _resolution.Value = _s.Resolution;
         _width.Value = _s.Width; _height.Value = _s.Height;
@@ -559,6 +567,11 @@ public sealed class ConverterWindow : Window
         _sizeRow.IsVisible = quality && rate == RateMode.FileSize;
         _twoPassRow.IsVisible = quality && rate != RateMode.Quality;
         _twoPass.IsEnabled = ConvertFormats.SupportsTwoPass(codec);
+        _autoDownscaleRow.IsVisible = quality && rate == RateMode.FileSize;
+        _autoDownscale.IsEnabled = _s.Resolution >= 0;
+        // x264・x265 のときだけ。GPU のエンコーダは 2 パスにできないので、2 パスのときは使わない
+        _useGpuRow.IsVisible = codec is "libx264" or "libx265" && _hardware.Count > 0;
+        _useGpu.IsEnabled = !(_s.TwoPass && rate != RateMode.Quality);
         _speed.Box.IsEnabled = codec is "libx264" or "libx265" or "libvpx-vp9" or "libvpx" or "libsvtav1" || HardwareEncoders.FamilyOf(codec) is "nvenc" or "qsv" or "amf" or "mf";
         _customSizeRow.IsVisible = _s.Resolution < 0;
 
@@ -705,7 +718,8 @@ public sealed class ConverterWindow : Window
         var parts = new List<string>();
         try
         {
-            var plan = ConvertCommand.Build(info, _s, "/x." + ConvertCommand.Extension(info, _s));
+            var r = ConvertCommand.Resolve(info, _s, HardwareNames());
+            var plan = ConvertCommand.Build(info, r, "/x." + ConvertCommand.Extension(info, r));
             var f = ConvertFormats.Get(_s.Format);
             parts.Add(f.IsAudioExtract ? "." + ConvertCommand.Extension(info, _s) : L.T(f.Name));
             bool video = !f.AudioOnly && _s.VideoMode != StreamMode.None && info.Video != null;
@@ -714,8 +728,8 @@ public sealed class ConverterWindow : Window
                 if (_s.VideoMode == StreamMode.Copy) parts.Add(L.Format("映像 {0} (コピー)", info.Video!.Codec));
                 else
                 {
-                    var (w, h) = ConvertCommand.OutputSize(info, _s);
-                    parts.Add($"{L.T(ConvertFormats.CodecName(_s.VideoCodec))} {w}x{h}");
+                    var (w, h) = ConvertCommand.OutputSize(info, r);
+                    parts.Add($"{L.T(ConvertFormats.CodecName(r.VideoCodec))} {w}x{h}" + (r.Resolution != _s.Resolution ? " " + L.T("(自動で縮小)") : ""));
                 }
             }
             if (!f.IsGif && info.Audio != null && (f.AudioOnly || _s.AudioMode != StreamMode.None))
@@ -727,7 +741,7 @@ public sealed class ConverterWindow : Window
             if (video && _s.VideoMode == StreamMode.Convert && _s.RateMode != RateMode.Quality && ConvertFormats.SupportsQuality(_s.VideoCodec) && length > 0)
             {
                 var tracks = info.AudioStreams.Take(_s.AllAudioTracks ? 99 : 1).ToList();
-                double kbps = ConvertCommand.VideoBitrate(_s, length, tracks, _s.AudioMode) + (_s.AudioMode == StreamMode.None ? 0 : tracks.Count * (_s.AudioMode == StreamMode.Copy ? 192 : _s.AudioBitrate));
+                double kbps = ConvertCommand.VideoBitrate(r, length, tracks, _s.AudioMode) + (_s.AudioMode == StreamMode.None ? 0 : tracks.Count * (_s.AudioMode == StreamMode.Copy ? 192 : _s.AudioBitrate));
                 parts.Add(L.Format("約 {0}", ConvertItem.FormatSize((long)(kbps * 1000 / 8 * length))));
             }
             var output = ConvertCommand.OutputPath(info, _s);
@@ -833,6 +847,9 @@ public sealed class ConverterWindow : Window
     // 変換
     // ======================================================================
 
+    /// <summary>この PC で使える GPU のエンコーダの名前。</summary>
+    private List<string> HardwareNames() => _hardware.Where(h => _encoders.Contains(h.Encoder)).Select(h => h.Encoder).ToList();
+
     private async Task FindHardwareEncodersAsync()
     {
         if (_ffmpeg == null) return;
@@ -879,6 +896,7 @@ public sealed class ConverterWindow : Window
         var token = _cancel.Token;
         SetBusy(true);
         var settings = _s.Clone();
+        var hardware = HardwareNames();
         string? vaapi = OperatingSystem.IsLinux() ? VideoBuilder.Rendering.GpuContext.SelectedAdapter()?.RenderNode : null;
         if (string.IsNullOrEmpty(vaapi)) vaapi = null;
         int done = 0, failed = 0, skipped = 0;
@@ -894,11 +912,13 @@ public sealed class ConverterWindow : Window
                 int index = n;
                 _status.Text = $"{n + 1} / {queue.Count}: {Path.GetFileName(item.Path)}";
                 ConvertPlan plan;
+                ConvertSettings resolved;
                 try
                 {
                     var output = ConvertCommand.OutputPath(item.Info!, settings);
                     if (output == null) { item.SetState(ItemState.Skipped); skipped++; continue; }
-                    plan = ConvertCommand.Build(item.Info!, settings, output, vaapi);
+                    resolved = ConvertCommand.Resolve(item.Info!, settings, hardware);
+                    plan = ConvertCommand.Build(item.Info!, resolved, output, vaapi);
                     item.OutputPath = output;
                 }
                 catch (ConvertException ex) { item.SetState(ItemState.Failed, ex.Message); failed++; continue; }
@@ -919,7 +939,13 @@ public sealed class ConverterWindow : Window
                 });
                 try
                 {
-                    await ConvertJob.RunAsync(_ffmpeg, plan, progress, token);
+                    try { await ConvertJob.RunAsync(_ffmpeg, plan, progress, token); }
+                    catch (Exception) when (!token.IsCancellationRequested && resolved.VideoCodec != settings.VideoCodec && ConvertCommand.Resolve(item.Info!, settings) is var soft)
+                    {
+                        // GPU のエンコーダで失敗した (ドライバ・対応していない大きさなど) ときは、ソフトウェアでやり直す
+                        plan = ConvertCommand.Build(item.Info!, soft, plan.Output, vaapi);
+                        await ConvertJob.RunAsync(_ffmpeg, plan, progress, token);
+                    }
                     item.SetState(ItemState.Done);
                     done++;
                     lastFolder = Path.GetDirectoryName(plan.Output);

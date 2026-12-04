@@ -42,7 +42,67 @@ public static class ConvertCommand
         _ => "medium",
     };
 
-    /// <summary>出力する映像の大きさ (回転・解像度の指定を入れたもの。分からなければ (0, 0))。</summary>
+    /// <summary>速い順に並べた、GPU のエンコーダの仕組み (UseGpu のときに選ぶ順番)。</summary>
+    private static readonly string[] GpuOrder = { "nvenc", "qsv", "amf", "videotoolbox", "vaapi", "mf" };
+
+    /// <summary>
+    /// 実際に使うエンコーダ。UseGpu で、x264・x265 を同じコーデックの GPU のエンコーダに置き換えられるなら、いちばん速いものを返す。
+    /// hardware は、この PC で使えると確かめた GPU のエンコーダの名前 (h264_nvenc など)。
+    /// </summary>
+    public static string ChooseEncoder(ConvertSettings s, IEnumerable<string> hardware)
+    {
+        if (!s.UseGpu || s.VideoMode != StreamMode.Convert) return s.VideoCodec;
+        if (s.TwoPass && s.RateMode != RateMode.Quality) return s.VideoCodec;   // GPU のエンコーダは 2 パスにできない
+        string prefix = s.VideoCodec switch { "libx264" => "h264_", "libx265" => "hevc_", _ => "" };
+        if (prefix.Length == 0) return s.VideoCodec;
+        var available = hardware.ToHashSet(StringComparer.Ordinal);
+        foreach (var family in GpuOrder)
+            if (available.Contains(prefix + family)) return prefix + family;
+        return s.VideoCodec;
+    }
+
+    /// <summary>
+    /// 実際に使う設定。GPU のエンコーダへの置き換え (UseGpu) と、ファイルサイズを指定したときの解像度の自動の引き下げ (AutoDownscale) を入れる。
+    /// </summary>
+    public static ConvertSettings Resolve(ProbeResult input, ConvertSettings s, IEnumerable<string>? hardware = null)
+    {
+        var r = s.Clone();
+        r.VideoCodec = ChooseEncoder(s, hardware ?? Array.Empty<string>());
+        r.UseGpu = false;
+        r.AutoDownscale = false;
+        if (s.AutoDownscale && s.RateMode == RateMode.FileSize && s.VideoMode == StreamMode.Convert && s.Resolution >= 0 && input.Video != null)
+        {
+            var format = ConvertFormats.Get(s.Format);
+            var audioMode = s.AudioMode;
+            var tracks = format.IsGif || audioMode == StreamMode.None ? new List<ProbeStream>()
+                : s.AllAudioTracks ? input.AudioStreams.ToList() : input.AudioStreams.Take(1).ToList();
+            double kbps = VideoBitrate(s, OutputDuration(input, s), tracks, audioMode);
+            double fps = s.FrameRate > 0 ? s.FrameRate : input.Video.FrameRate is > 0 and var f ? Math.Min(f, 60) : 30;
+            r.Resolution = DownscaleFor(input, s, kbps, fps);
+        }
+        return r;
+    }
+
+    /// <summary>
+    /// ビットレート kbps で見られる画質になる、いちばん大きい短い辺の長さ (1 ピクセルあたり 0.04 bit 以上。x264 の 2 パスの目安)。
+    /// 指定の解像度・元の大きさより大きくはしない。どれも足りなければ 240。
+    /// </summary>
+    internal static int DownscaleFor(ProbeResult input, ConvertSettings s, double kbps, double fps)
+    {
+        var (w, h) = input.DisplaySize;
+        if (w <= 0 || h <= 0) return s.Resolution;
+        int sourceShort = Math.Min(w, h);
+        int cap = s.Resolution > 0 ? Math.Min(s.Resolution, sourceShort) : sourceShort;
+        double aspect = Math.Max(w, h) / (double)Math.Min(w, h);
+        foreach (int side in new[] { cap, 1080, 720, 540, 480, 360, 240 }.Where(x => x <= cap).Distinct())
+        {
+            double pixels = side * (side * aspect);
+            if (kbps * 1000 / (pixels * fps) >= 0.04) return side == sourceShort && s.Resolution == 0 ? 0 : side;
+        }
+        return Math.Min(240, cap);
+    }
+
+    /// <summary>出力する映像の大きさ (回転・解像度の指定を入れたもの。分からなければ (0, 0))。Resolve した設定を渡す。</summary>
     public static (int Width, int Height) OutputSize(ProbeResult input, ConvertSettings s)
     {
         var (w, h) = input.DisplaySize;
@@ -104,7 +164,7 @@ public static class ConvertCommand
         }
     }
 
-    /// <summary>変換の手順を作る。</summary>
+    /// <summary>変換の手順を作る。s は Resolve した設定 (UseGpu・AutoDownscale は、ここでは見ない)。</summary>
     /// <param name="hardwareDevice">VAAPI のデバイス (/dev/dri/renderD128 など。VAAPI のエンコーダを使うときだけ)。</param>
     public static ConvertPlan Build(ProbeResult input, ConvertSettings s, string output, string? hardwareDevice = null)
     {

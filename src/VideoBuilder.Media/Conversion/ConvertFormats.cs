@@ -116,15 +116,33 @@ public static class ConvertFormats
 
     public static readonly ConvertPreset[] Presets =
     {
+        // ---- 動画: よく使うもの ----
         new("MP4 (H.264) - いちばん互換性が高い", s => Video(s, "mp4", "libx264", QualityLevel.Standard, 0, "aac", 192)),
-        new("MP4 (H.265) - 画質を保って小さく", s => Video(s, "mp4", "libx265", QualityLevel.Standard, 0, "aac", 160)),
-        new("MP4 (H.264) - 720p に縮めて小さく", s => Video(s, "mp4", "libx264", QualityLevel.Low, 720, "aac", 128)),
-        new("MP4 (H.264) - SNS・メール向け (25 MB に収める)", s =>
+        new("MP4 (H.264) - とにかく速く圧縮 (720p・GPU を使う)", s =>
         {
-            Video(s, "mp4", "libx264", QualityLevel.Standard, 720, "aac", 128);
-            s.RateMode = RateMode.FileSize; s.TargetSizeMB = 25; s.TwoPass = true;
+            Video(s, "mp4", "libx264", QualityLevel.Low, 720, "aac", 128, gpu: true);
+            s.Speed = EncodeSpeed.Fast;
+        }),
+        new("MP4 (H.264) - フル HD (1080p) にする", s => Video(s, "mp4", "libx264", QualityLevel.Standard, 1080, "aac", 192, gpu: true)),
+        new("MP4 (H.264) - 720p にする", s => Video(s, "mp4", "libx264", QualityLevel.Standard, 720, "aac", 160, gpu: true)),
+        new("MP4 (H.264) - 480p にする (小さく)", s => Video(s, "mp4", "libx264", QualityLevel.Standard, 480, "aac", 128, gpu: true)),
+        new("MP4 (H.265) - 画質を保って小さく", s => Video(s, "mp4", "libx265", QualityLevel.Standard, 0, "aac", 160)),
+        // ---- 大きさを決めて ----
+        new("MP4 (H.264) - Discord 向け (10 MB 以下)", s => SizeLimited(s, 9.5, 96)),
+        new("MP4 (H.264) - SNS・メール向け (25 MB 以下)", s => SizeLimited(s, 25, 128)),
+        // ---- 画質を優先 ----
+        new("MP4 (H.264) - YouTube などへのアップロード向け (高画質)", s =>
+        {
+            Video(s, "mp4", "libx264", QualityLevel.Highest, 0, "aac", 256);
+            s.Speed = EncodeSpeed.Slow;
+        }),
+        new("MKV (H.265) - 保存用 (高画質で小さく。時間がかかる)", s =>
+        {
+            Video(s, "mkv", "libx265", QualityLevel.High, 0, "libopus", 160);
+            s.Speed = EncodeSpeed.Slow; s.AllAudioTracks = true;
         }),
         new("WebM (VP9 + Opus) - ウェブ向け", s => Video(s, "webm", "libvpx-vp9", QualityLevel.Standard, 0, "libopus", 128)),
+        // ---- 再エンコードしない ----
         new("MKV - 形式だけ変える (再エンコードしない)", s =>
         {
             Video(s, "mkv", "libx264", QualityLevel.Standard, 0, "aac", 192);
@@ -135,22 +153,37 @@ public static class ConvertFormats
             Video(s, "mp4", "libx264", QualityLevel.Standard, 0, "aac", 192);
             s.VideoMode = StreamMode.Copy; s.AudioMode = StreamMode.Copy;
         }),
+        new("MP4 - 音声を消す (映像は再エンコードしない)", s =>
+        {
+            Video(s, "mp4", "libx264", QualityLevel.Standard, 0, "aac", 192);
+            s.VideoMode = StreamMode.Copy; s.AudioMode = StreamMode.None;
+        }),
         new("GIF アニメ (幅 480・15 fps)", s =>
         {
             Video(s, "gif", "gif", QualityLevel.Standard, 0, "", 0);
             s.Resolution = -1; s.Width = 480; s.Height = 480; s.KeepAspect = true; s.FrameRate = 15; s.AudioMode = StreamMode.None;
         }),
+        // ---- 音声 ----
         new("音声を取り出す - 元の形式のまま (無劣化)", s => Audio(s, "audio-copy", "", 0, StreamMode.Copy)),
         new("音声を取り出す - MP3 (192 kbps)", s => Audio(s, "mp3", "libmp3lame", 192)),
         new("音声を取り出す - M4A / AAC (192 kbps)", s => Audio(s, "m4a", "aac", 192)),
+        new("音声を取り出す - Opus (96 kbps。小さく)", s => Audio(s, "opus", "libopus", 96)),
         new("音声を取り出す - WAV (非圧縮)", s => Audio(s, "wav", "pcm_s16le", 0)),
         new("音声を取り出す - FLAC (可逆圧縮)", s => Audio(s, "flac", "flac", 0)),
     };
 
-    private static void Video(ConvertSettings s, string format, string vcodec, QualityLevel q, int shortSide, string acodec, int abitrate)
+    /// <summary>ファイルサイズを決めて、H.264 の 2 パスで収める (足りなければ解像度を自動で下げる。最大 720p)。</summary>
+    private static void SizeLimited(ConvertSettings s, double megabytes, int audioKbps)
+    {
+        Video(s, "mp4", "libx264", QualityLevel.Standard, 720, "aac", audioKbps);
+        s.RateMode = RateMode.FileSize; s.TargetSizeMB = megabytes; s.TwoPass = true; s.AutoDownscale = true;
+    }
+
+    private static void Video(ConvertSettings s, string format, string vcodec, QualityLevel q, int shortSide, string acodec, int abitrate, bool gpu = false)
     {
         s.Format = format; s.VideoMode = StreamMode.Convert; s.VideoCodec = vcodec;
         s.RateMode = RateMode.Quality; s.Quality = q; s.Speed = EncodeSpeed.Normal; s.TwoPass = false;
+        s.UseGpu = gpu; s.AutoDownscale = false; s.AllAudioTracks = false;
         s.Resolution = shortSide; s.FrameRate = 0;
         s.AudioMode = acodec.Length > 0 ? StreamMode.Convert : StreamMode.None;
         if (acodec.Length > 0) { s.AudioCodec = acodec; s.AudioBitrate = abitrate; }

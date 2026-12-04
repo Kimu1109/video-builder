@@ -38,6 +38,65 @@ public class ConversionTests
     }
 
     [Fact]
+    public void Gpu_replaces_x264_and_x265_with_the_fastest_available_encoder()
+    {
+        var s = new ConvertSettings { UseGpu = true };
+        string[] all = { "h264_mf", "h264_vaapi", "h264_qsv", "h264_nvenc", "hevc_vaapi" };
+        Assert.Equal("h264_nvenc", ConvertCommand.ChooseEncoder(s, all));
+        Assert.Equal("h264_qsv", ConvertCommand.ChooseEncoder(s, new[] { "h264_vaapi", "h264_qsv" }));
+        Assert.Equal("h264_vaapi", ConvertCommand.ChooseEncoder(s, new[] { "h264_vaapi", "h264_mf" }));
+        // GPU が無ければ、そのまま
+        Assert.Equal("libx264", ConvertCommand.ChooseEncoder(s, Array.Empty<string>()));
+        s.VideoCodec = "libx265";
+        Assert.Equal("hevc_vaapi", ConvertCommand.ChooseEncoder(s, all));
+        // H.264・H.265 以外、オフ、コピー、2 パスのときは置き換えない
+        Assert.Equal("libvpx-vp9", ConvertCommand.ChooseEncoder(new ConvertSettings { UseGpu = true, VideoCodec = "libvpx-vp9" }, all));
+        Assert.Equal("libx264", ConvertCommand.ChooseEncoder(new ConvertSettings(), all));
+        Assert.Equal("libx264", ConvertCommand.ChooseEncoder(new ConvertSettings { UseGpu = true, VideoMode = StreamMode.Copy }, all));
+        Assert.Equal("libx264", ConvertCommand.ChooseEncoder(new ConvertSettings { UseGpu = true, RateMode = RateMode.FileSize, TwoPass = true }, all));
+
+        var r = ConvertCommand.Resolve(Sample(), new ConvertSettings { UseGpu = true }, all);
+        Assert.Equal("h264_nvenc", r.VideoCodec);
+        Assert.False(r.UseGpu);
+        Assert.Equal("h264_nvenc", After(Args(r), "-c:v"));
+    }
+
+    [Fact]
+    public void Size_limited_presets_lower_the_resolution_when_the_bitrate_is_too_low()
+    {
+        var s = new ConvertSettings();
+        ConvertFormats.Presets.Single(p => p.Name.Contains("Discord")).Apply(s);
+        Assert.Equal(RateMode.FileSize, s.RateMode);
+        Assert.True(s.TwoPass && s.AutoDownscale);
+        Assert.True(s.TargetSizeMB <= 10);
+        // 短い動画は 720p のまま
+        Assert.Equal(720, ConvertCommand.Resolve(Sample(duration: 20), s).Resolution);
+        // 1 分なら 720p でぎりぎり、5 分なら大きく下げる
+        Assert.Equal(720, ConvertCommand.Resolve(Sample(duration: 60), s).Resolution);
+        int five = ConvertCommand.Resolve(Sample(duration: 300), s).Resolution;
+        Assert.InRange(five, 240, 360);
+        // 元が小さければ、元より大きくしない
+        Assert.Equal(360, ConvertCommand.Resolve(Sample(640, 360, duration: 20), s).Resolution);
+        // オフなら変えない
+        s.AutoDownscale = false;
+        Assert.Equal(720, ConvertCommand.Resolve(Sample(duration: 300), s).Resolution);
+    }
+
+    [Fact]
+    public void Resolution_presets_use_the_gpu_and_keep_names_unique()
+    {
+        Assert.Equal(ConvertFormats.Presets.Length, ConvertFormats.Presets.Select(p => p.Name).Distinct().Count());
+        foreach (var (name, side) in new[] { ("1080p", 1080), ("720p にする", 720), ("480p", 480), ("とにかく速く", 720) })
+        {
+            var s = new ConvertSettings();
+            ConvertFormats.Presets.Single(p => p.Name.Contains(name)).Apply(s);
+            Assert.Equal(side, s.Resolution);
+            Assert.True(s.UseGpu);
+            Assert.Equal("libx264", s.VideoCodec);
+        }
+    }
+
+    [Fact]
     public void Short_side_resolution_keeps_aspect_and_does_not_enlarge()
     {
         var s = new ConvertSettings { Resolution = 720 };
