@@ -571,7 +571,6 @@ public sealed class ConverterWindow : Window
         _autoDownscale.IsEnabled = _s.Resolution >= 0;
         // x264・x265 のときだけ。GPU のエンコーダは 2 パスにできないので、2 パスのときは使わない
         _useGpuRow.IsVisible = codec is "libx264" or "libx265" && _hardware.Count > 0;
-        _useGpu.IsEnabled = !(_s.TwoPass && rate != RateMode.Quality);
         _speed.Box.IsEnabled = codec is "libx264" or "libx265" or "libvpx-vp9" or "libvpx" or "libsvtav1" || HardwareEncoders.FamilyOf(codec) is "nvenc" or "qsv" or "amf" or "mf";
         _customSizeRow.IsVisible = _s.Resolution < 0;
 
@@ -943,6 +942,14 @@ public sealed class ConverterWindow : Window
                     catch (Exception) when (!token.IsCancellationRequested && resolved.VideoCodec != settings.VideoCodec && ConvertCommand.Resolve(item.Info!, settings) is var soft)
                     {
                         // GPU のエンコーダで失敗した (ドライバ・対応していない大きさなど) ときは、ソフトウェアでやり直す
+                        plan = ConvertCommand.Build(item.Info!, soft, plan.Output, vaapi);
+                        await ConvertJob.RunAsync(_ffmpeg, plan, progress, token);
+                        resolved = soft;
+                    }
+                    if (resolved.VideoCodec != settings.VideoCodec && File.Exists(plan.Output) && ConvertCommand.ExceedsTarget(resolved, new FileInfo(plan.Output).Length))
+                    {
+                        // GPU の 1 パスで指定の大きさを超えたら、ソフトウェア (2 パス) で作り直す
+                        var soft = ConvertCommand.Resolve(item.Info!, settings);
                         plan = ConvertCommand.Build(item.Info!, soft, plan.Output, vaapi);
                         await ConvertJob.RunAsync(_ffmpeg, plan, progress, token);
                     }

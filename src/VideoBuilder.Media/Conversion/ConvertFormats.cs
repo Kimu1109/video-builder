@@ -175,7 +175,8 @@ public static class ConvertFormats
     /// <summary>ファイルサイズを決めて、H.264 の 2 パスで収める (足りなければ解像度を自動で下げる。最大 720p)。</summary>
     private static void SizeLimited(ConvertSettings s, double megabytes, int audioKbps)
     {
-        Video(s, "mp4", "libx264", QualityLevel.Standard, 720, "aac", audioKbps);
+        // 画質より大きさを優先するので GPU で速く (GPU のときは 1 パス。超えたらソフトウェアの 2 パスでやり直す)
+        Video(s, "mp4", "libx264", QualityLevel.Standard, 720, "aac", audioKbps, gpu: true);
         s.RateMode = RateMode.FileSize; s.TargetSizeMB = megabytes; s.TwoPass = true; s.AutoDownscale = true;
     }
 

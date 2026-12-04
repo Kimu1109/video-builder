@@ -52,7 +52,6 @@ public static class ConvertCommand
     public static string ChooseEncoder(ConvertSettings s, IEnumerable<string> hardware)
     {
         if (!s.UseGpu || s.VideoMode != StreamMode.Convert) return s.VideoCodec;
-        if (s.TwoPass && s.RateMode != RateMode.Quality) return s.VideoCodec;   // GPU のエンコーダは 2 パスにできない
         string prefix = s.VideoCodec switch { "libx264" => "h264_", "libx265" => "hevc_", _ => "" };
         if (prefix.Length == 0) return s.VideoCodec;
         var available = hardware.ToHashSet(StringComparer.Ordinal);
@@ -63,6 +62,7 @@ public static class ConvertCommand
 
     /// <summary>
     /// 実際に使う設定。GPU のエンコーダへの置き換え (UseGpu) と、ファイルサイズを指定したときの解像度の自動の引き下げ (AutoDownscale) を入れる。
+    /// GPU のエンコーダは 2 パスにできないので、置き換えたときは 1 パスにする (ファイルサイズを超えたら、呼ぶ側がソフトウェアの 2 パスでやり直す。ExceedsTarget)。
     /// </summary>
     public static ConvertSettings Resolve(ProbeResult input, ConvertSettings s, IEnumerable<string>? hardware = null)
     {
@@ -70,6 +70,8 @@ public static class ConvertCommand
         r.VideoCodec = ChooseEncoder(s, hardware ?? Array.Empty<string>());
         r.UseGpu = false;
         r.AutoDownscale = false;
+        bool gpu = r.VideoCodec != s.VideoCodec;
+        if (gpu) r.TwoPass = false;
         if (s.AutoDownscale && s.RateMode == RateMode.FileSize && s.VideoMode == StreamMode.Convert && s.Resolution >= 0 && input.Video != null)
         {
             var format = ConvertFormats.Get(s.Format);
@@ -78,7 +80,8 @@ public static class ConvertCommand
                 : s.AllAudioTracks ? input.AudioStreams.ToList() : input.AudioStreams.Take(1).ToList();
             double kbps = VideoBitrate(s, OutputDuration(input, s), tracks, audioMode);
             double fps = s.FrameRate > 0 ? s.FrameRate : input.Video.FrameRate is > 0 and var f ? Math.Min(f, 60) : 30;
-            r.Resolution = DownscaleFor(input, s, kbps, fps);
+            // GPU のエンコーダは同じビットレートで画質が落ちるので、少し早めに下げる
+            r.Resolution = DownscaleFor(input, s, kbps, fps, gpu ? 0.05 : 0.04);
         }
         return r;
     }
@@ -87,7 +90,7 @@ public static class ConvertCommand
     /// ビットレート kbps で見られる画質になる、いちばん大きい短い辺の長さ (1 ピクセルあたり 0.04 bit 以上。x264 の 2 パスの目安)。
     /// 指定の解像度・元の大きさより大きくはしない。どれも足りなければ 240。
     /// </summary>
-    internal static int DownscaleFor(ProbeResult input, ConvertSettings s, double kbps, double fps)
+    internal static int DownscaleFor(ProbeResult input, ConvertSettings s, double kbps, double fps, double bitsPerPixel = 0.04)
     {
         var (w, h) = input.DisplaySize;
         if (w <= 0 || h <= 0) return s.Resolution;
@@ -97,10 +100,14 @@ public static class ConvertCommand
         foreach (int side in new[] { cap, 1080, 720, 540, 480, 360, 240 }.Where(x => x <= cap).Distinct())
         {
             double pixels = side * (side * aspect);
-            if (kbps * 1000 / (pixels * fps) >= 0.04) return side == sourceShort && s.Resolution == 0 ? 0 : side;
+            if (kbps * 1000 / (pixels * fps) >= bitsPerPixel) return side == sourceShort && s.Resolution == 0 ? 0 : side;
         }
         return Math.Min(240, cap);
     }
+
+    /// <summary>ファイルサイズを指定したのに、できたファイルがそれを超えたか (GPU の 1 パスで変換したときに確かめる)。</summary>
+    public static bool ExceedsTarget(ConvertSettings s, long bytes) =>
+        s.RateMode == RateMode.FileSize && s.VideoMode == StreamMode.Convert && bytes > s.TargetSizeMB * 1024 * 1024;
 
     /// <summary>出力する映像の大きさ (回転・解像度の指定を入れたもの。分からなければ (0, 0))。Resolve した設定を渡す。</summary>
     public static (int Width, int Height) OutputSize(ProbeResult input, ConvertSettings s)
@@ -396,8 +403,18 @@ public static class ConvertCommand
                         // 品質の指定 (cq・qp など) は付けず、速度と仕組みの指定だけを使う
                         foreach (var (key, value) in VideoEncoderSetup.OptionsFor(encoder, quality, speed))
                             if (key is "preset" or "tune" or "hw_encoding" or "scenario" or "quality") Option(a, key, value);
-                        a.Add("-maxrate:v"); a.Add((kbps * 3 / 2) + "k");
-                        a.Add("-bufsize:v"); a.Add((kbps * 2) + "k");
+                        if (s.RateMode == RateMode.FileSize)
+                        {
+                            // 1 パスで大きさを超えないよう、平均を少し下げて、上限を目標のビットレートにする
+                            a[a.LastIndexOf("-b:v") + 1] = (kbps * 9 / 10) + "k";
+                            a.Add("-maxrate:v"); a.Add(kbps + "k");
+                            a.Add("-bufsize:v"); a.Add(kbps + "k");
+                        }
+                        else
+                        {
+                            a.Add("-maxrate:v"); a.Add((kbps * 3 / 2) + "k");
+                            a.Add("-bufsize:v"); a.Add((kbps * 2) + "k");
+                        }
                         if (family == "nvenc") { a.Add("-rc:v"); a.Add("vbr"); }
                         if (family == "vaapi") { a.Add("-rc_mode:v"); a.Add("VBR"); }
                         if (family == "mf") { a.Add("-rate_control:v"); a.Add("pc_vbr"); a.Add("-bf"); a.Add("0"); }

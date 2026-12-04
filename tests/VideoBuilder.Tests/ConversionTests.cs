@@ -53,7 +53,19 @@ public class ConversionTests
         Assert.Equal("libvpx-vp9", ConvertCommand.ChooseEncoder(new ConvertSettings { UseGpu = true, VideoCodec = "libvpx-vp9" }, all));
         Assert.Equal("libx264", ConvertCommand.ChooseEncoder(new ConvertSettings(), all));
         Assert.Equal("libx264", ConvertCommand.ChooseEncoder(new ConvertSettings { UseGpu = true, VideoMode = StreamMode.Copy }, all));
-        Assert.Equal("libx264", ConvertCommand.ChooseEncoder(new ConvertSettings { UseGpu = true, RateMode = RateMode.FileSize, TwoPass = true }, all));
+        // 2 パスの指定でも GPU を使い、そのときは 1 パスにする。大きさを超えないよう、平均を下げて上限を付ける
+        var sized = new ConvertSettings { UseGpu = true, RateMode = RateMode.FileSize, TargetSizeMB = 10, TwoPass = true, AudioMode = StreamMode.None };
+        var gr = ConvertCommand.Resolve(Sample(), sized, all);
+        Assert.Equal("h264_nvenc", gr.VideoCodec);
+        Assert.False(gr.TwoPass);
+        var ga = Args(gr);
+        int kbps = ConvertCommand.VideoBitrate(gr, 60, new List<ProbeStream>(), StreamMode.None);
+        Assert.Equal(kbps * 9 / 10 + "k", After(ga, "-b:v"));
+        Assert.Equal(kbps + "k", After(ga, "-maxrate:v"));
+        Assert.True(ConvertCommand.ExceedsTarget(gr, 11L * 1024 * 1024));
+        Assert.False(ConvertCommand.ExceedsTarget(gr, 9L * 1024 * 1024));
+        // GPU が無ければ、ソフトウェアの 2 パスのまま
+        Assert.True(ConvertCommand.Resolve(Sample(), sized).TwoPass);
 
         var r = ConvertCommand.Resolve(Sample(), new ConvertSettings { UseGpu = true }, all);
         Assert.Equal("h264_nvenc", r.VideoCodec);
@@ -67,7 +79,7 @@ public class ConversionTests
         var s = new ConvertSettings();
         ConvertFormats.Presets.Single(p => p.Name.Contains("Discord")).Apply(s);
         Assert.Equal(RateMode.FileSize, s.RateMode);
-        Assert.True(s.TwoPass && s.AutoDownscale);
+        Assert.True(s.TwoPass && s.AutoDownscale && s.UseGpu);
         Assert.True(s.TargetSizeMB <= 10);
         // 短い動画は 720p のまま
         Assert.Equal(720, ConvertCommand.Resolve(Sample(duration: 20), s).Resolution);
