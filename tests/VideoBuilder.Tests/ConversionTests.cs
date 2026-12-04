@@ -98,7 +98,7 @@ public class ConversionTests
     public void Resolution_presets_use_the_gpu_and_keep_names_unique()
     {
         Assert.Equal(ConvertFormats.Presets.Length, ConvertFormats.Presets.Select(p => p.Name).Distinct().Count());
-        foreach (var (name, side) in new[] { ("1080p", 1080), ("720p にする", 720), ("480p", 480), ("とにかく速く", 720) })
+        foreach (var (name, side) in new[] { ("1080p", 1080), ("720p にする", 720), ("480p", 480), ("H.264) - とにかく速く", 720) })
         {
             var s = new ConvertSettings();
             ConvertFormats.Presets.Single(p => p.Name.Contains(name)).Apply(s);
@@ -106,6 +106,10 @@ public class ConversionTests
             Assert.True(s.UseGpu);
             Assert.Equal("libx264", s.VideoCodec);
         }
+        var hevc = new ConvertSettings();
+        ConvertFormats.Presets.Single(p => p.Name.StartsWith("MP4 (H.265) - とにかく速く")).Apply(hevc);
+        Assert.Equal(("libx265", 720, true), (hevc.VideoCodec, hevc.Resolution, hevc.UseGpu));
+        Assert.Equal("hevc_nvenc", ConvertCommand.ChooseEncoder(hevc, new[] { "h264_nvenc", "hevc_nvenc" }));
     }
 
     [Fact]

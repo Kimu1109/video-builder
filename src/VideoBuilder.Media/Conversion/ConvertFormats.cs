@@ -126,6 +126,11 @@ public static class ConvertFormats
         new("MP4 (H.264) - フル HD (1080p) にする", s => Video(s, "mp4", "libx264", QualityLevel.Standard, 1080, "aac", 192, gpu: true)),
         new("MP4 (H.264) - 720p にする", s => Video(s, "mp4", "libx264", QualityLevel.Standard, 720, "aac", 160, gpu: true)),
         new("MP4 (H.264) - 480p にする (小さく)", s => Video(s, "mp4", "libx264", QualityLevel.Standard, 480, "aac", 128, gpu: true)),
+        new("MP4 (H.265) - とにかく速く圧縮 (720p・GPU を使う)", s =>
+        {
+            Video(s, "mp4", "libx265", QualityLevel.Low, 720, "aac", 128, gpu: true);
+            s.Speed = EncodeSpeed.Fast;
+        }),
         new("MP4 (H.265) - 画質を保って小さく", s => Video(s, "mp4", "libx265", QualityLevel.Standard, 0, "aac", 160)),
         // ---- 大きさを決めて ----
         new("MP4 (H.264) - Discord 向け (10 MB 以下)", s => SizeLimited(s, 9.5, 96)),

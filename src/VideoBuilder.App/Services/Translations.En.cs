@@ -1864,6 +1864,7 @@ internal static class TranslationsEn
         ("MP4 (H.264) - いちばん互換性が高い", "MP4 (H.264) - most compatible"),
         ("MP4 (H.265) - 画質を保って小さく", "MP4 (H.265) - smaller at the same quality"),
         ("MP4 (H.264) - とにかく速く圧縮 (720p・GPU を使う)", "MP4 (H.264) - compress as fast as possible (720p, uses the GPU)"),
+        ("MP4 (H.265) - とにかく速く圧縮 (720p・GPU を使う)", "MP4 (H.265) - compress as fast as possible (720p, uses the GPU)"),
         ("MP4 (H.264) - フル HD (1080p) にする", "MP4 (H.264) - convert to Full HD (1080p)"),
         ("MP4 (H.264) - 720p にする", "MP4 (H.264) - convert to 720p"),
         ("MP4 (H.264) - 480p にする (小さく)", "MP4 (H.264) - convert to 480p (small)"),
