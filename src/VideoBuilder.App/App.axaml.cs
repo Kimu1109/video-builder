@@ -26,6 +26,26 @@ public partial class App : Application
             Svc.Initialize(this);
             double initMs = phase.Elapsed.TotalMilliseconds; phase.Restart();
             ApplyOverrides(args);
+            if (args.Contains("--converter"))
+            {
+                // 「動画の変換」ツールだけを開く (video-builder --converter [ファイル...])。編集画面は出さない
+                var files = args.Where(a => !a.StartsWith("--") && (File.Exists(a) || Directory.Exists(a))).ToList();
+                var converter = new Converter.ConverterWindow();
+                desktop.MainWindow = converter;
+                if (files.Count > 0) converter.AddFiles(files);
+                int shotAt = Array.IndexOf(args, "--screenshot");
+                if (shotAt >= 0 && shotAt + 1 < args.Length)
+                    converter.Opened += (_, _) => DispatcherTimer.RunOnce(() =>
+                    {
+                        var size = new PixelSize((int)converter.ClientSize.Width, (int)converter.ClientSize.Height);
+                        using var bmp = new RenderTargetBitmap(size, new Vector(96, 96));
+                        bmp.Render(converter);
+                        bmp.Save(args[shotAt + 1]);
+                        desktop.Shutdown();
+                    }, TimeSpan.FromSeconds(3));
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
             var main = new MainWindow();
             double windowMs = phase.Elapsed.TotalMilliseconds;
             desktop.MainWindow = main;

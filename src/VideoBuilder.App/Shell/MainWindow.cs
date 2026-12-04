@@ -294,11 +294,16 @@ public sealed class MainWindow : Window, IShell
         var extra = Workspace.BuildViewMenu(this).ToList();
         if (extra.Count > 0) { viewItems.Add(Menus.Sep()); viewItems.AddRange(extra); }
         var view = Menus.Sub("表示(_V)", null, viewItems);
+        var tools = Menus.Sub("ツール(_T)", null, new object[]
+        {
+            // 同梱の ffmpeg で、形式の変更・圧縮・解像度の変更・音声の取り出しをまとめて行う (Converter/ConverterWindow.cs)
+            Menus.Item("動画の変換 (形式・圧縮・音声の取り出し)...", "Transform", () => Converter.ConverterWindow.ShowOrActivate()),
+        });
         var settings = Menus.Sub("設定(_S)", null, new object[] { Menus.Item("環境設定...", "Settings", () => _ = EditorCommands.PreferencesAsync()) });
         var help = Menus.Sub("ヘルプ(_H)", null, new object[] { Menus.Item("バージョン情報...", "Info", () => _ = EditorCommands.AboutAsync()) });
 
         var menu = new Menu();
-        foreach (var m in new[] { file, edit, view, settings }) menu.Items.Add(m);
+        foreach (var m in new[] { file, edit, view, tools, settings }) menu.Items.Add(m);
         // プラグインがコマンドを登録していれば「プラグイン」メニューを出す
         if (PluginMenu.Build(EditorCommands.PluginContext, EditorCommands.RunPluginCommandAsync) is { } plugins) menu.Items.Add(plugins);
         menu.Items.Add(help);

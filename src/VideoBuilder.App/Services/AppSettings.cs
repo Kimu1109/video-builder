@@ -83,6 +83,10 @@ public sealed class AppSettings
     public bool WindowMaximized { get; set; }
     /// <summary>ファイルを選ぶ画面で、用途ごとに前回使ったフォルダ (PickerFolders)。</summary>
     public Dictionary<string, string> LastFolders { get; set; } = new();
+    /// <summary>「動画の変換」ツールの設定 (前回の設定で開く)。</summary>
+    public VideoBuilder.Media.Conversion.ConvertSettings? Converter { get; set; }
+    /// <summary>「動画の変換」ツールで、変換が終わったら出力先のフォルダを開く。</summary>
+    public bool ConverterOpenFolder { get; set; }
     /// <summary>最近追加したエフェクトの ID (新しい順)。エフェクトを追加する画面の「最近使った」に出す。</summary>
     public List<string> RecentEffects { get; set; } = new();
     /// <summary>最近選んだフォント (新しい順。フォントを選ぶ画面の先頭に出す)。</summary>

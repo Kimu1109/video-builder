@@ -3556,3 +3556,46 @@ Silk.NET は OpenAL Soft の名前 (`soft_oal.dll`・`libopenal.so`・`libopenal
 
 - Windows: SkiaSharp・HarfBuzzSharp・ANGLE (`av_libglesv2.dll`) は、Visual C++ の実行時ライブラリを使わない (中に入っている)。FFmpeg が使う MSYS2 の DLL は `packaging/ffmpeg/build.sh --bundle` が参照をたどって同梱する。ICU (文字の扱い) は Windows 10 1903 以降の OS のものを使う
 - Linux: SkiaSharp は `libfontconfig.so.1` を、.NET は ICU (`libicu`) を使う。どちらもデスクトップの Linux には入っているので、同梱しない。GPU のドライバと組で動く libva・libdrm・EGL は、利用者の環境のものを使う (これまでどおり)
+
+### 22.81 「動画の変換」ツール (同梱の ffmpeg コマンドで、形式の変更・圧縮・音声の取り出し)
+
+編集とは別に、手持ちの動画・音声を変換するだけの小さなツールを入れる。XMedia Recode を簡単にしたような画面で、**上にファイルの一覧、下に設定のタブ (形式・映像・音声・切り出し・その他)、その下に出力先**を置く。何個でもまとめて変換できる。
+
+| 開き方 | |
+|---|---|
+| メニュー | 「ツール」→「動画の変換 (形式・圧縮・音声の取り出し)...」 |
+| 単独で | `video-builder --converter [ファイル・フォルダ...]` (編集画面を出さない)。Linux のデスクトップのアイコンの右クリック (`.desktop` の `Actions`) からも |
+
+#### 変換は ffmpeg コマンドで行う
+
+アプリの中から FFmpeg のライブラリ (FFmpeg.AutoGen) で変換を組むこともできるが、形式・コーデックの組み合わせ、字幕・チャプター・メタデータ、フィルター (縮小・回転・パレットの GIF・ラウドネスの正規化)、2 パスなどを全部作り直すことになる。ffmpeg コマンドなら、これらが揃っていて、壊れたファイルなどへの対処も済んでいる。そこで、FFmpeg を作るときにできる `ffmpeg`・`ffprobe` コマンドも配布物に同梱し (これまでは同梱していなかった)、ツールはそれを子プロセスで動かす。
+
+- `packaging/ffmpeg/build.sh --bundle`: ライブラリと同じ `ffmpeg` フォルダに `ffmpeg`・`ffprobe` を写す。Linux は RPATH を `$ORIGIN`、macOS は参照先を `@loader_path` に書き換え、Windows は exe と同じフォルダの DLL が読まれる。どれも同梱のライブラリだけで動く (`package.yml` で確かめる)
+- Flatpak: `--disable-programs` をやめて (`--disable-ffplay` だけ)、`/app/bin/ffmpeg` に入れる
+- 探す順番 (`FFmpegTools`): `VIDEO_BUILDER_FFMPEG` (と、その隣の `bin`。開発用に `--prefix` へ入れたもの)、実行ファイルの隣の `ffmpeg` フォルダ、実行ファイルのフォルダ、`/app/bin` (Flatpak)、PATH
+- MP3 を出せるように、FFmpeg に LAME (`--enable-libmp3lame`。LGPL) を足した。各 OS の CI で入れるパッケージにも足す
+
+#### 作り
+
+| | |
+|---|---|
+| `VideoBuilder.Media/Conversion/ConvertSettings` | 設定 (形式・映像・音声・切り出し・出力先)。環境設定 (`settings.json` の `Converter`) にそのまま保存し、次に開いたときも同じ設定にする |
+| `ConvertFormats` | 形式 (MP4・MKV・WebM・MOV・AVI・MPEG-TS・GIF・音声だけの MP3・M4A・WAV・FLAC・Opus・Ogg・「音声をそのまま取り出す」) と、それぞれに入れられるコーデック、プリセット。この ffmpeg が持っていないエンコーダ (`ffmpeg -encoders`) は出さない。GPU のエンコーダは、書き出しと同じ `HardwareEncoders.FindAvailable` で使えると確かめたものだけを足す |
+| `MediaProbe` | `ffprobe -print_format json` で長さ・ストリーム・回転・ジャケット画像などを調べる (なければライブラリの `MediaInfo`) |
+| `ConvertCommand` | 設定と入力から ffmpeg の引数を組み立てる (テストしやすいよう、ここは純粋な関数) |
+| `ConvertJob` | ffmpeg を動かし、`-progress pipe:1` の `out_time_us` から進み具合を出す。出力は `~名前.part.拡張子` に書いて、成功したら名前を変える (失敗・中止しても、上書きしようとした元のファイルを壊さない)。中止は ffmpeg を止めて書きかけを消す。アプリが終わるときも、動いている ffmpeg を止める |
+| `App/Converter/ConverterWindow` | 画面。ドロップ (X11 は `XdndDropTarget`) でもファイル・フォルダを足せる |
+
+#### できること
+
+- 形式の変更。映像・音声は「変換する」「そのままコピー (再エンコードしない)」「なし」から選ぶ。コピーできない組み合わせ (H.264 を WebM に、など) は、変換を始める前に理由を出す
+- 圧縮: 品質 (5 段階。x264 の CRF に直す。x265 は +3)・ビットレート・**ファイルサイズ** (長さと音声のビットレートから映像のビットレートを割り出す) で指定。ビットレート・ファイルサイズのときは 2 パスも選べる (x264・x265・VP9・VP8・MPEG-4。x265 は `-x265-params` の `:` 区切りにパスを書けないので、作業フォルダからの相対の名前にする)。速度 3 段階
+- 解像度: 短い辺を 2160〜240 に (縦横比を保ち、元より大きくしない。スマートフォンの縦の動画は回転を考えて幅を短い辺にする)、または幅 × 高さ (縦横比を保って収めるか、そのまま)。フレームレート・回転・左右反転・インターレース解除
+- 音声: コーデック・ビットレート・サンプリング周波数・チャンネル・音量 (dB)・ラウドネスの正規化 (`loudnorm`。出力が 192 kHz になるので、元の周波数に戻す)・すべての音声トラックを残すか
+- 音声の取り出し: MP3・M4A・WAV・FLAC・Opus・Ogg に変換、または「そのまま取り出す」(無劣化。拡張子は元のコーデックから決める: AAC → .m4a など)
+- そのほか: 切り出し (開始・終了)、字幕 (MKV はそのまま、MP4・MOV は文字の字幕だけ mov_text に)、メタデータ・チャプターを残すか、GIF (パレットを作って使う)、出力先 (元と同じフォルダ / 指定)・名前の後ろに付ける文字・同じ名前があるとき (連番 / 上書き / スキップ。元のファイルには上書きしない)、終わったらフォルダを開く
+- 選んでいるファイルを今の設定で変換したときの説明 (形式・コーデック・大きさ・長さ・見込みのファイルサイズ・出力先) を一覧の下に出す
+
+#### 確かめたこと
+
+テスト (`ConversionTests`・`ConverterTests`) で、引数の組み立てと、ffmpeg コマンドで実際に変換できること (縮小・2 パスのファイルサイズ指定・コピー・WAV/MP3 の取り出し・中止したときに書きかけが残らないこと) を確かめる (ffmpeg がない環境では飛ばす)。手元 (Linux x64、Ubuntu の FFmpeg 6.1) で動かした。**同梱の FFmpeg 9 の ffmpeg コマンドでの変換と、Windows・macOS の配布物で ffmpeg コマンドが動くことは、CI (`package.yml`) で確かめる前提で、手元では確かめていない**。
