@@ -81,6 +81,8 @@ public sealed unsafe class VideoReader : IDisposable
     private SwsContext* _swsMaterialize;   // GPU 上のフレームをあとからメモリへ写して縮める (描画のスレッドで使うので _swsYuv とは別)
     // NV12 (GPU から写したフレーム) を BGRA にする前に、yuv420p に並べ直す置き場 (PlanarForBgra)。_sws 用と _swsLate 用
     private SwsContext* _repack, _repackLate;
+    /// <summary>最後に BGRA へ変換したフレームの形式 (並べ直す前。原因を調べるため)。</summary>
+    internal string? LastBgraSourceFormat { get; private set; }
     private AVFrame* _planar, _planarLate;
 
     public string Path { get; }
@@ -763,8 +765,9 @@ public sealed unsafe class VideoReader : IDisposable
     /// ソフトウェアでデコードしたとき (yuv420p) と同じ絵にするため、U・V を分けるだけの並べ直し (値は変わらない) をしてから変換する。
     /// できなければ、そのまま返す。
     /// </summary>
-    private static AVFrame* PlanarForBgra(AVFrame* f, ref SwsContext* repack, ref AVFrame* buffer)
+    private AVFrame* PlanarForBgra(AVFrame* f, ref SwsContext* repack, ref AVFrame* buffer)
     {
+        LastBgraSourceFormat = ffmpeg.av_get_pix_fmt_name((AVPixelFormat)f->format);
         if ((AVPixelFormat)f->format != AVPixelFormat.AV_PIX_FMT_NV12) return f;
         int w = f->width, h = f->height;
         if (buffer == null) buffer = ffmpeg.av_frame_alloc();

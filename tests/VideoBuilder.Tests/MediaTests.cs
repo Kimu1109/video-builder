@@ -375,7 +375,7 @@ public class HardwareDecodingTests : IDisposable
                 if (a.AsSpan().SequenceEqual(b)) continue;
                 long total = 0; int max = 0;
                 for (int k = 0; k < Math.Min(a.Length, b.Length); k++) { int d = Math.Abs(a[k] - b[k]); total += d; max = Math.Max(max, d); }
-                Assert.Fail($"{Times[i]} 秒のフレームが違う ({r.DecoderName}): 長さ {a.Length}/{b.Length} mean={(double)total / Math.Max(1, a.Length):0.000} max={max}");
+                Assert.Fail($"{Times[i]} 秒のフレームが違う ({r.DecoderName}、{off.LastBgraSourceFormat} と {r.LastBgraSourceFormat} から変換): 長さ {a.Length}/{b.Length} mean={(double)total / Math.Max(1, a.Length):0.000} max={max}");
             }
         }
     }
