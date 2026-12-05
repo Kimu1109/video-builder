@@ -370,12 +370,27 @@ public class HardwareDecodingTests : IDisposable
             if (!r.IsHardware) Assert.False(string.IsNullOrEmpty(r.HardwareError));
             for (int i = 0; i < Times.Length; i++)
             {
-                // 違ったら、どの時刻か・どのくらい違うかを出す (シークで別のフレームを返したのか、変換の違いか)
                 var (a, b) = (software[i], auto[i]);
                 if (a.AsSpan().SequenceEqual(b)) continue;
                 long total = 0; int max = 0;
                 for (int k = 0; k < Math.Min(a.Length, b.Length); k++) { int d = Math.Abs(a[k] - b[k]); total += d; max = Math.Max(max, d); }
-                Assert.Fail($"{Times[i]} 秒のフレームが違う ({r.DecoderName}、{off.LastBgraSourceFormat} と {r.LastBgraSourceFormat} から変換): 長さ {a.Length}/{b.Length} mean={(double)total / Math.Max(1, a.Length):0.000} max={max}");
+                double mean = (double)total / Math.Max(1, a.Length);
+                string where = $"{Times[i]} 秒のフレーム ({r.DecoderName}): 長さ {a.Length}/{b.Length} mean={mean:0.000} max={max}";
+                // GPU がなければ、ソフトウェアでデコードするので同じ絵になる
+                Assert.True(r.IsHardware, "違う: " + where);
+                // GPU でデコードできる環境 (macOS の CI の VideoToolbox など) では、絵がわずかに違うことがある
+                // (VideoToolbox: mean 1.7・max 138。並べ直しなど変換の違いではなく、写した YUV がすでに違う)。
+                // 同じ時刻のフレームであること (シークで別のフレームを返していないこと) を確かめる:
+                // ほかの時刻のソフトウェアのフレームより、同じ時刻のものにいちばん近い
+                Console.WriteLine("BENCH hwdec differs: " + where);
+                Assert.Equal(a.Length, b.Length);
+                for (int j = 0; j < Times.Length; j++)
+                {
+                    if (Times[j] == Times[i]) continue;
+                    long other = 0;
+                    for (int k = 0; k < b.Length; k++) other += Math.Abs(software[j][k] - b[k]);
+                    Assert.True(total < other, $"{Times[j]} 秒のフレームの方が近い: " + where);
+                }
             }
         }
     }
