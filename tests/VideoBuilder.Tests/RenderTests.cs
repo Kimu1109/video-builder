@@ -1008,6 +1008,56 @@ public class OptimizationTests
         Assert.True(removed > 5);
     }
 
+    /// <summary>
+    /// 元の絵が毎フレーム変わる (大きさが動く図形) ときは、2 フレーム目からは署名を作らない (設計書 22.83)。
+    /// 1 回だけ変わったとき・動きが止まったときは、また署名を作って使い回す。どの場合も、毎回作り直した絵と同じ。
+    /// </summary>
+    [Fact]
+    public void Filter_cache_skips_the_signature_while_the_source_keeps_changing()
+    {
+        var p = Small();
+        var o = ObjectFactory.Create(EffectRegistry.Shape, 0, 0, 60);
+        var size = o.Main.Tracks["size"]; size.Mode = MovementMode.Linear; size.Values[0] = 40; size.Values[1] = 160;
+        ObjectFactory.AddFilter(o, "filter.border");
+        ObjectFactory.AddFilter(o, "filter.color");
+        p.Root.Objects.Add(o);
+
+        using var cached = new RenderEngine();
+        using var bmp = new SKBitmap(new SKImageInfo(320, 240, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var expected = new SKBitmap(bmp.Info);
+        void Same(int frame)
+        {
+            using var fresh = new RenderEngine();
+            fresh.RenderToBitmap(p, p.Root, frame, expected);
+            Assert.Equal(expected.Bytes, bmp.Bytes);
+        }
+
+        // 動いている間: 毎フレーム作り直し、署名は最初の 2 フレームだけ
+        for (int f = 0; f < 10; f++) cached.RenderToBitmap(p, p.Root, f, bmp);
+        Assert.Equal((0L, 10L), cached.FilterCacheStats);
+        Assert.Equal(2L, cached.FilterSignatures);
+        Same(9);
+
+        // 動きが止まった: 止まって 1 フレーム目は署名なしで作り、2 フレーム目で署名を覚え、3 フレーム目から使い回す
+        o.Main.Tracks["size"] = new AnimatedValue(120);
+        for (int i = 0; i < 4; i++) cached.RenderToBitmap(p, p.Root, 9, bmp);
+        Assert.Equal((2L, 12L), cached.FilterCacheStats);
+        Assert.Equal(5L, cached.FilterSignatures);
+        Same(9);
+
+        // 1 回だけ変わった (止まっている絵の差し替え): 署名を作って覚え、次から使い回す
+        o.Main.Tracks["size"] = new AnimatedValue(80);
+        for (int i = 0; i < 3; i++) cached.RenderToBitmap(p, p.Root, 9, bmp);
+        Assert.Equal((4L, 13L), cached.FilterCacheStats);
+        Same(9);
+
+        // パラメータだけを変えたら作り直す
+        o.Effects[1].Tracks["size"] = new AnimatedValue(7);
+        cached.RenderToBitmap(p, p.Root, 9, bmp);
+        Assert.Equal(14L, cached.FilterCacheStats.Misses);
+        Same(9);
+    }
+
     [Fact]
     public void Filter_cache_keeps_working_with_many_objects_on_screen()
     {

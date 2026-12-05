@@ -963,10 +963,18 @@ public sealed class RenderEngine : IDisposable
 
     private sealed class FilterCacheEntry
     {
-        public string Signature = "";
+        /// <summary>Sprite を作ったときの署名。null なら、どの署名とも一致しない (Sprite は使えない)。</summary>
+        public string? Signature;
         public Sprite Sprite;
         public long LastUsed;
+        /// <summary>前のフレームの元の絵 (SKImage.UniqueId)。</summary>
+        public uint SourceId;
+        /// <summary>前のフレームで、元の絵がその前と違っていたか。</summary>
+        public bool SourceChanged;
     }
+
+    /// <summary>フィルタの署名を作った回数 (テスト用)。</summary>
+    internal long FilterSignatures { get; private set; }
 
     private readonly Dictionary<string, FilterCacheEntry> _filterCache = new();
     private readonly System.Text.StringBuilder _signature = new();
@@ -1002,7 +1010,51 @@ public sealed class RenderEngine : IDisposable
         }
         if (!any) return 1;
 
-        // 署名: 元の絵 + 各フィルタのパラメータの今の値
+        string key = depth == 0 ? obj.Id : obj.Id + "@" + depth;
+        _tick++;
+        uint sourceId = sprite.Image.UniqueId;
+        _filterCache.TryGetValue(key, out var entry);
+        bool sourceChanged = entry != null && entry.SourceId != sourceId;
+        // 元の絵が 2 フレーム続けて変わった (動画・動くシーン・大きさが動く図形など): 毎フレーム変わる絵とみなし、
+        // 署名を作らずに作り直す (署名は元の絵を含むので、作っても一致しない。設計書 22.83)。
+        // 1 回だけ変わったとき (画像の差し替えなど) は署名を作って覚え、次から使い回せるようにする
+        string? signature = sourceChanged && entry!.SourceChanged ? null : Signature(obj, bounds, frame, end, sprite);
+        if (signature != null && entry != null && entry.Signature == signature)
+        {
+            entry.LastUsed = _tick;
+            entry.SourceChanged = false;
+            sprite = entry.Sprite;
+            FilterCacheStats = (FilterCacheStats.Hits + 1, FilterCacheStats.Misses);
+            return end;
+        }
+
+        var source = sprite;
+        sprite = Effects.ApplyRange(sprite, obj, bounds, ctx, 1, end);
+        FilterCacheStats = (FilterCacheStats.Hits, FilterCacheStats.Misses + 1);
+        // 結果の画像を「このフレームで捨てるもの」から外して、キャッシュの持ち物にする。
+        // できない (何も変わらなかった・強さ 0 など) ときも、元の絵が変わったかは覚えておく (前の結果は使えなくする)
+        if (ReferenceEquals(sprite.Image, source.Image) || !ctx.Temporaries.Remove(sprite.Image))
+        {
+            if (entry != null) { entry.Signature = null; entry.SourceId = sourceId; entry.SourceChanged = sourceChanged; }
+            return end;
+        }
+        if (entry != null)
+        {
+            _filterCacheBytes -= BytesOf(entry.Sprite);
+            entry.Sprite.Image.Dispose();
+        }
+        else _filterCache[key] = entry = new FilterCacheEntry();
+        entry.Signature = signature; entry.Sprite = sprite; entry.LastUsed = _tick;
+        entry.SourceId = sourceId; entry.SourceChanged = sourceChanged;
+        _filterCacheBytes += BytesOf(sprite);
+        if (_filterCacheBytes > FilterCacheBudgetBytes) TrimFilterCache();
+        return end;
+    }
+
+    /// <summary>署名: 元の絵 + 各フィルタ (1 〜 end - 1 番目) のパラメータの今の値。</summary>
+    private string Signature(TimelineObject obj, int[] bounds, int frame, int end, Sprite sprite)
+    {
+        FilterSignatures++;
         var sb = _signature.Clear();
         sb.Append(sprite.Image.UniqueId).Append('|').Append(sprite.Width).Append('x').Append(sprite.Height);
         for (int i = 1; i < end; i++)
@@ -1017,34 +1069,7 @@ public sealed class RenderEngine : IDisposable
                 else sb.Append(e.GetString(d.Key));
             }
         }
-        string signature = sb.ToString();
-        string key = depth == 0 ? obj.Id : obj.Id + "@" + depth;
-        _tick++;
-        if (_filterCache.TryGetValue(key, out var entry) && entry.Signature == signature)
-        {
-            entry.LastUsed = _tick;
-            sprite = entry.Sprite;
-            FilterCacheStats = (FilterCacheStats.Hits + 1, FilterCacheStats.Misses);
-            return end;
-        }
-
-        var source = sprite;
-        sprite = Effects.ApplyRange(sprite, obj, bounds, ctx, 1, end);
-        FilterCacheStats = (FilterCacheStats.Hits, FilterCacheStats.Misses + 1);
-        if (ReferenceEquals(sprite.Image, source.Image)) return end;   // 何も変わらなかった (強さ 0 など)
-
-        // 結果の画像を「このフレームで捨てるもの」から外して、キャッシュの持ち物にする
-        if (!ctx.Temporaries.Remove(sprite.Image)) return end;
-        if (entry != null)
-        {
-            _filterCacheBytes -= BytesOf(entry.Sprite);
-            entry.Sprite.Image.Dispose();
-        }
-        else _filterCache[key] = entry = new FilterCacheEntry();
-        entry.Signature = signature; entry.Sprite = sprite; entry.LastUsed = _tick;
-        _filterCacheBytes += BytesOf(sprite);
-        if (_filterCacheBytes > FilterCacheBudgetBytes) TrimFilterCache();
-        return end;
+        return sb.ToString();
     }
 
     /// <summary>メモリの上限を超えたら、今のフレームで使っていないものを古い順に捨てる。</summary>
