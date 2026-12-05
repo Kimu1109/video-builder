@@ -520,10 +520,14 @@ public sealed class TemplatePackage
         string hash = sep > 0 ? name[..sep] : "misc", file = sep > 0 ? name[(sep + 1)..] : name;
         // ZIP の中の名前でフォルダの外に出ないようにする
         file = Path.GetFileName(file);
-        if (file.Length == 0) file = "asset";
-        foreach (var c in Path.GetInvalidFileNameChars()) hash = hash.Replace(c, '_');
-        var dir = Path.Combine(assetRoot, hash);
-        var dest = Path.Combine(dir, file);
+        if (file.Length == 0 || file is "." or "..") file = "asset";
+        // ハッシュは保存するときに作る 16 進数 (HashOf の先頭 8 文字)。それ以外 ("..") などはフォルダの外に出られるので使わない
+        if (!IsSafeHash(hash)) hash = "misc";
+        var root = Path.GetFullPath(assetRoot);
+        var dir = Path.GetFullPath(Path.Combine(root, hash));
+        var dest = Path.GetFullPath(Path.Combine(dir, file));
+        if (!dest.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidDataException($"テンプレートの素材の名前が正しくありません: {name}");
         if (!_assets.TryGetValue(name, out var open)) return dest;   // 同梱されていない (見つからない素材として扱う)
         if (File.Exists(dest)) return dest;
         Directory.CreateDirectory(dir);
@@ -534,6 +538,10 @@ public sealed class TemplatePackage
         File.Move(tmp, dest, overwrite: true);
         return dest;
     }
+
+    /// <summary>素材のフォルダ名に使ってよいハッシュか (英数字だけ)。</summary>
+    public static bool IsSafeHash(string hash) =>
+        hash.Length is > 0 and <= 64 && hash.All(char.IsAsciiLetterOrDigit);
 }
 
 /// <summary>

@@ -132,6 +132,46 @@ public class TemplateTests : IDisposable
     }
 
     [Fact]
+    public void Crafted_asset_names_cannot_escape_the_asset_folder()
+    {
+        // 同梱の素材の名前を ".._evil.png" に書き換えたテンプレート。ハッシュの部分 ".." でフォルダの外に出ようとする
+        var (s, text, image, shape) = LowerThird();
+        var pkg = TemplatePackage.Create(s.Project, new[] { text, image, shape }, new TemplateOptions { Name = "細工" });
+        var path = Path.Combine(_dir, "evil" + TemplatePackage.Extension);
+        pkg.Save(path);
+        var original = image.Main.GetString("file");
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Update))
+        {
+            var asset = zip.Entries.Single(e => e.FullName.StartsWith("assets/", StringComparison.Ordinal));
+            var oldName = asset.FullName["assets/".Length..];
+            asset.Delete();
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(zip, original, "assets/.._evil.png");
+            var content = zip.GetEntry("content.json")!;
+            string json;
+            using (var r = new StreamReader(content.Open())) json = r.ReadToEnd();
+            content.Delete();
+            using var w = new StreamWriter(zip.CreateEntry("content.json").Open());
+            w.Write(json.Replace(TemplatePackage.AssetPrefix + oldName, TemplatePackage.AssetPrefix + ".._evil.png"));
+        }
+
+        var root = Path.Combine(_dir, "sub", "assets");
+        var inst = TemplatePackage.Load(path).Instantiate(new Project(), root, TemplateInsertMode.Objects);
+        var placed = inst.Objects.Single(o => o.Main.DefinitionId == EffectRegistry.Image).Main.GetString("file");
+        Assert.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, Path.GetFullPath(placed));
+        Assert.True(File.Exists(placed));
+        Assert.False(File.Exists(Path.Combine(_dir, "sub", "evil.png")));
+    }
+
+    [Theory]
+    [InlineData("0123abcd", true)]
+    [InlineData("..", false)]
+    [InlineData(".", false)]
+    [InlineData("", false)]
+    [InlineData("a/b", false)]
+    [InlineData("C:", false)]
+    public void Asset_hash_must_be_alphanumeric(string hash, bool safe) => Assert.Equal(safe, TemplatePackage.IsSafeHash(hash));
+
+    [Fact]
     public void Template_can_be_expanded_and_nested_scenes_come_along()
     {
         var s = new EditorSession();
