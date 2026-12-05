@@ -335,7 +335,7 @@ flatpak override --user --device=all io.github.kimu1109.VideoBuilder
 
 | 資料 | 内容 |
 |---|---|
-| [docs/DESIGN.md](docs/DESIGN.md) | 設計書 (実装状況は 22 章) |
+| [docs/DESIGN.md](docs/DESIGN.md) | 設計書 (実装状況は 22 章。22.5 以降の実装記録は [docs/impl/](docs/impl/) に話題ごとに分けてある) |
 | [docs/PLUGIN_API.md](docs/PLUGIN_API.md) | プラグイン API (見本は `samples/SamplePlugin`) |
 
 ### ビルドとテスト
