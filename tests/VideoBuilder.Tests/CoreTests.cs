@@ -619,3 +619,52 @@ public class SharedHistoryTests
     }
 }
 
+
+public class SafeFileTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vb-safefile-{Guid.NewGuid():N}");
+
+    public SafeFileTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch { }
+    }
+
+    [Fact]
+    public void Replaces_the_file_and_leaves_no_temporary_file()
+    {
+        var path = Path.Combine(_dir, "a.vbproj");
+        File.WriteAllText(path, "old");
+        SafeFile.Write(path, s => s.Write("new"u8));
+        Assert.Equal("new", File.ReadAllText(path));
+        Assert.False(File.Exists(path + ".tmp"));
+    }
+
+    [Fact]
+    public void Failure_while_writing_keeps_the_original_and_removes_the_temporary_file()
+    {
+        var path = Path.Combine(_dir, "a.vbproj");
+        File.WriteAllText(path, "old");
+        Assert.Throws<IOException>(() => SafeFile.Write(path, s =>
+        {
+            s.Write("half"u8);
+            throw new IOException("disk full");
+        }));
+        Assert.Equal("old", File.ReadAllText(path));
+        Assert.False(File.Exists(path + ".tmp"));
+    }
+
+    [Fact]
+    public void Project_saved_twice_is_readable_and_leaves_no_temporary_file()
+    {
+        var path = Path.Combine(_dir, "p" + ProjectSerializer.Extension);
+        var p = new Project();
+        p.Root.Objects.Add(ObjectFactory.Create(EffectRegistry.Shape, 0, 0, 30));
+        ProjectSerializer.Save(p, path);
+        p.Root.Objects.Add(ObjectFactory.Create(EffectRegistry.Shape, 1, 0, 30));
+        ProjectSerializer.Save(p, path);
+        Assert.Equal(2, ProjectSerializer.Load(path).Root.Objects.Count);
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+    }
+}
