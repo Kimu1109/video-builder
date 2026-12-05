@@ -236,6 +236,7 @@ public sealed class PreviewService : IDisposable
     {
         _engine?.Gpu?.MakeCurrent();
         DropPending();
+        DropReadbacks();
         var oldGpu = _engine?.Gpu;
         _engine?.Dispose();
         var requested = _sharedRequested;
@@ -363,7 +364,7 @@ public sealed class PreviewService : IDisposable
                 if (req == null)
                 {
                     // 次に描くものがない: GPU の処理を待っている絵を、ここで画面に出す
-                    try { PresentPending(); } catch (Exception ex) { Debug.WriteLine(ex); }
+                    try { PresentPending(); FinishReadbacks(); } catch (Exception ex) { Debug.WriteLine(ex); }
                     break;
                 }
                 try
@@ -378,6 +379,7 @@ public sealed class PreviewService : IDisposable
         var gpu = _engine?.Gpu;
         gpu?.MakeCurrent();
         DropPending();
+        DropReadbacks();
         _engine?.Dispose();
         ReleaseShared(gpu, disposeContext: true);
         _shared = null;
@@ -389,11 +391,6 @@ public sealed class PreviewService : IDisposable
         var p = req.Project;
         var scene = p.FindScene(req.SceneId) ?? p.Root;
         var (w, h) = TargetSize(p.Settings.Width, p.Settings.Height);
-        if (_back == null || _back.Width != w || _back.Height != h)
-        {
-            _back?.Dispose();
-            _back = new SKBitmap(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
-        }
         var sw = Stopwatch.StartNew();
         var engine = _engine!;
         // 再生中は次のフレームを裏でデコードしておく (止まっているときは、次にどこを描くか分からないので読まない)
@@ -404,12 +401,105 @@ public sealed class PreviewService : IDisposable
             return;
         }
         PresentPending();
-        engine.RenderToBitmap(p, scene, frame, _back);
-        LastRenderMs = sw.Elapsed.TotalMilliseconds;
+        if (engine.Gpu != null && RenderPipelined(engine, req, frame, w, h, sw)) return;
+        DropReadbacks();
+        RenderSync(engine, req, frame, w, h, sw);
+    }
+
+    /// <summary>描いて、GPU なら待って読み戻し、そのフレームを出す。</summary>
+    private void RenderSync(RenderEngine engine, Snapshot req, int frame, int w, int h, Stopwatch sw)
+    {
+        var p = req.Project;
+        var scene = p.FindScene(req.SceneId) ?? p.Root;
+        EnsureBack(w, h);
+        engine.RenderToBitmap(p, scene, frame, _back!);
+        PublishBack(sw.Elapsed.TotalMilliseconds, w, h, engine.LastQuads.ToList());
+    }
+
+    private void EnsureBack(int w, int h)
+    {
+        if (_back != null && _back.Width == w && _back.Height == h) return;
+        _back?.Dispose();
+        _back = new SKBitmap(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+    }
+
+    // ---------------- 待たない読み戻し (画面と共有しない GPU 描画。設計書 22.82) ----------------
+    //
+    // 以前は毎フレーム、GPU が描き終えるまで止まってから読み戻していた (SKSurface.ReadPixels)。
+    // 今は描いたら読み戻しの命令だけを出し (RenderEngine.BeginRenderToBitmap)、受け取って出すのは、
+    // 次のフレームを組み立てて GPU に渡したあとか、次に描くものがなくなったとき (FinishReadbacks)。
+    // 描くのが間に合っているとき (次の要求がまだ来ていない) は、すぐに受け取るので、表示が遅れることはない。
+    // 間に合っていないときだけ、GPU がフレーム N を描いて読み戻す間に、CPU がフレーム N+1 を組み立てる。
+    // 環境変数 VIDEO_BUILDER_PREVIEW_ASYNC_READBACK=0 で、以前どおり毎フレーム待つ。
+
+    /// <summary>読み戻しを始めて、まだ出していないフレーム。</summary>
+    private sealed record PendingReadback(Snapshot Request, int Frame, double SubmitMs, int Width, int Height, List<(string Id, SKPoint[] Quad)> Quads);
+    private readonly Queue<PendingReadback> _readbacks = new();
+
+    /// <summary>待たない読み戻しで出したフレームの数 (テスト用)。</summary>
+    internal long PipelinedFrames { get; private set; }
+
+    /// <summary>描いて読み戻しを始める。できなければ false (何も描いていない)。</summary>
+    private bool RenderPipelined(RenderEngine engine, Snapshot req, int frame, int w, int h, Stopwatch sw)
+    {
+        var p = req.Project;
+        var scene = p.FindScene(req.SceneId) ?? p.Root;
+        // 大きさが変わった (再生中の解像度・プレビューの大きさ): 前の大きさのフレームは出さずに捨てる
+        if (_readbacks.Count > 0 && (_readbacks.Peek().Width != w || _readbacks.Peek().Height != h)) DropReadbacks();
+        while (_readbacks.Count >= RenderEngine.MaxPendingReadbacks) FinishReadback();
+        if (!engine.BeginRenderToBitmap(p, scene, frame, w, h)) return false;
+        _readbacks.Enqueue(new PendingReadback(req, frame, sw.Elapsed.TotalMilliseconds, w, h, engine.LastQuads.ToList()));
+        // 前のフレームは、このフレームを組み立てている間に GPU で描き終えているはず。受け取って出す
+        while (_readbacks.Count > 1) FinishReadback();
+        return true;
+    }
+
+    /// <summary>いちばん古い読み戻しを受け取って出す。読み戻せなければ、いちばん新しいフレームを待って読み戻す方法で描き直す。</summary>
+    private void FinishReadback()
+    {
+        if (!_readbacks.TryDequeue(out var r)) return;
+        var engine = _engine;
+        if (engine == null) { _readbacks.Clear(); return; }
+        EnsureBack(r.Width, r.Height);
+        var clock = Stopwatch.StartNew();
+        if (engine.EndRenderToBitmap(_back!))
+        {
+            PipelinedFrames++;
+            PublishBack(r.SubmitMs + clock.Elapsed.TotalMilliseconds, r.Width, r.Height, r.Quads);
+            return;
+        }
+        // 読み戻せなかった (エンジンは残りを捨てて、これからは待って読み戻す): いちばん新しいフレームを描き直す
+        var latest = _readbacks.Count > 0 ? _readbacks.Last() : r;
+        _readbacks.Clear();
+        RenderSync(engine, latest.Request, latest.Frame, latest.Width, latest.Height, Stopwatch.StartNew());
+    }
+
+    /// <summary>読み戻しの途中のフレームを、すべて受け取って出す (次に描くものがないとき)。</summary>
+    private void FinishReadbacks()
+    {
+        while (_readbacks.Count > 0) FinishReadback();
+    }
+
+    /// <summary>読み戻しの途中のフレームを、出さずに捨てる (描画のスレッドで)。</summary>
+    private void DropReadbacks()
+    {
+        if (_readbacks.Count == 0) return;
+        _readbacks.Clear();
+        try
+        {
+            _engine?.Gpu?.MakeCurrent();
+            _engine?.DropPendingReadbacks();
+        }
+        catch (Exception ex) { Debug.WriteLine(ex); }
+    }
+
+    /// <summary>_back に入れたフレームを表に出して、画面に知らせる。</summary>
+    private void PublishBack(double ms, int w, int h, List<(string Id, SKPoint[] Quad)> quads)
+    {
+        LastRenderMs = ms;
         LastRenderSize = (w, h);
         AdaptPlayback(LastRenderMs);
         Rendered?.Invoke(LastRenderMs, w, h);
-        var quads = engine.LastQuads.ToList();
         bool post;
         lock (_frameLock)
         {

@@ -166,7 +166,11 @@ public sealed class RenderEngine : IDisposable
             if (_gpuSurface != null)
             {
                 Render(project, scene, frame, _gpuSurface);
-                if (_gpuSurface.ReadPixels(dest.Info, dest.GetPixels(), dest.RowBytes, 0, 0)) return;
+                if (dest.ColorType == SKColorType.Rgba8888 || NoRgbaReadback)
+                {
+                    if (_gpuSurface.ReadPixels(dest.Info, dest.GetPixels(), dest.RowBytes, 0, 0)) return;
+                }
+                else if (ReadRgbaThenConvert(_gpuSurface, dest)) return;
             }
         }
         if (dest.ColorType != SKColorType.Bgra8888)
@@ -190,6 +194,110 @@ public sealed class RenderEngine : IDisposable
     }
 
     private (int, int) _gpuSize;
+
+    private static readonly bool NoRgbaReadback = Environment.GetEnvironmentVariable("VIDEO_BUILDER_RGBA_READBACK") == "0";
+
+    /// <summary>
+    /// GPU の描画先 (RGBA) を RGBA のまま読み戻してから、CPU で dest の並び (BGRA など) にする (設計書 22.82)。
+    /// Skia に BGRA で読み戻させると、GPU 側での並べ替えが入って遅い (RTX 4070 の 1080p で、RGBA のまま約 2 ms → BGRA 約 13 ms)。
+    /// </summary>
+    private static bool ReadRgbaThenConvert(SKSurface surface, SKBitmap dest)
+    {
+        var info = new SKImageInfo(dest.Width, dest.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        int rowBytes = info.Width * 4;
+        long bytes = (long)rowBytes * info.Height;
+        var buffer = PixelPool.Rent(bytes);
+        try
+        {
+            if (!surface.ReadPixels(info, buffer, rowBytes, 0, 0)) return false;
+            using var pixmap = new SKPixmap(info, buffer, rowBytes);
+            return pixmap.ReadPixels(dest.Info, dest.GetPixels(), dest.RowBytes, 0, 0);
+        }
+        finally { PixelPool.Return(buffer, bytes); }
+    }
+
+    // ---- プレビュー用: GPU の処理を待たずに読み戻す (設計書 22.82) ----
+
+    private AsyncReadback? _previewReadback;
+    private bool _previewReadbackFailed;
+    private static readonly bool NoPreviewAsyncReadback = Environment.GetEnvironmentVariable("VIDEO_BUILDER_PREVIEW_ASYNC_READBACK") == "0";
+
+    /// <summary>プレビュー用の待たない読み戻しを使えないとき、その理由 (使えるか、まだ試していなければ null)。</summary>
+    public string? PipelinedReadbackError { get; private set; }
+
+    /// <summary>読み戻しを始めて、まだ受け取っていないフレームの数。</summary>
+    public int PendingReadbacks => _previewReadback?.Pending ?? 0;
+
+    /// <summary>同時に読み戻しの途中にしておけるフレームの数。</summary>
+    public static int MaxPendingReadbacks => AsyncReadback.Depth;
+
+    /// <summary>
+    /// GPU 描画で、width x height のフレームを描いて読み戻しを始める (GPU が描き終えるのを待たない)。
+    /// 受け取るのは <see cref="EndRenderToBitmap"/>。描いたフレームの選択の枠は、戻ったときの <see cref="LastQuads"/>。
+    /// GPU 描画でない・読み戻しの途中のフレームが多すぎる・大きさが変わったのに途中のフレームがある・作れないときは false
+    /// (何も描かない。呼び出し側は <see cref="RenderToBitmap"/> を使う)。
+    /// </summary>
+    public bool BeginRenderToBitmap(Project project, Scene scene, int frame, int width, int height)
+    {
+        if (Gpu == null || NoPreviewAsyncReadback || _previewReadbackFailed) return false;
+        if (_previewReadback != null && (_previewReadback.Width != width || _previewReadback.Height != height))
+        {
+            if (_previewReadback.Pending > 0) return false;
+            _previewReadback.Dispose();
+            _previewReadback = null;
+        }
+        if (_previewReadback == null)
+        {
+            _previewReadback = AsyncReadback.Create(Gpu, width, height, out var error);
+            if (_previewReadback == null)
+            {
+                // 作れない環境では毎フレーム試さない (エンジンを作り直すまで、これまでどおり待って読み戻す)
+                _previewReadbackFailed = true;
+                PipelinedReadbackError = error;
+                return false;
+            }
+        }
+        if (_previewReadback.Pending >= AsyncReadback.Depth) return false;
+        RenderToGpuSurface(project, scene, frame, _previewReadback.Surface);
+        _previewReadback.Start();
+        return true;
+    }
+
+    /// <summary>
+    /// <see cref="BeginRenderToBitmap"/> で始めたうち、いちばん古いフレームを受け取って dest に写す (GPU が描き終えるまで待つ)。
+    /// dest は始めたときと同じ大きさで、BGRA でも RGBA でもよい。受け取るものがない・読み戻せなければ false。
+    /// </summary>
+    public bool EndRenderToBitmap(SKBitmap dest)
+    {
+        var readback = _previewReadback;
+        if (readback == null || readback.Pending == 0) return false;
+        if (dest.Width != readback.Width || dest.Height != readback.Height)
+        {
+            DropPendingReadbacks();
+            return false;
+        }
+        bool copied = false;
+        bool ok = readback.Finish((pixels, rowBytes) =>
+        {
+            var info = new SKImageInfo(readback.Width, readback.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+            using var source = new SKPixmap(info, pixels, rowBytes);
+            copied = source.ReadPixels(dest.Info, dest.GetPixels(), dest.RowBytes, 0, 0);
+        });
+        if (ok && copied) return true;
+        // 読み戻せなかった: 残りも捨てて、これからは待って読み戻す
+        _previewReadbackFailed = true;
+        PipelinedReadbackError = "読み戻せませんでした";
+        DropPendingReadbacks();
+        return false;
+    }
+
+    /// <summary>読み戻しの途中のフレームを、受け取らずに捨てる (GPU の処理が終わるのは待つ)。</summary>
+    public void DropPendingReadbacks()
+    {
+        if (_previewReadback == null || _previewReadback.Pending == 0) return;
+        _previewReadback.Dispose();
+        _previewReadback = null;
+    }
 
     private void RenderScene(RenderContext root, Scene scene, int frame, SKSurface surface, int depth)
     {
@@ -1444,6 +1552,8 @@ public sealed class RenderEngine : IDisposable
         _filterCacheBytes = 0;
         _gpuSurface?.Dispose();
         _gpuSurface = null;
+        _previewReadback?.Dispose();
+        _previewReadback = null;
         foreach (var img in _generated.Values) img?.Dispose();
         _generated.Clear();
         _vectors.Dispose();

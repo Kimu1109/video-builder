@@ -628,6 +628,9 @@ public class UiTests
         Console.WriteLine("BENCH app backend (Gpu requested): " + Svc.Preview.BackendDescription);
         // GPU コンテキストを作れる環境なら GPU、作れなければ CPU に落ちて描画は続く
         Assert.True(Svc.Preview.BackendDescription.StartsWith("GPU") == Svc.Preview.IsGpuActive);
+        // 画面と共有しない GPU 描画では、GPU を待たずに読み戻したフレームを出す (設計書 22.82)
+        if (Svc.Preview.IsGpuActive && !Svc.Preview.PresentsToShared && Environment.GetEnvironmentVariable("VIDEO_BUILDER_PREVIEW_ASYNC_READBACK") != "0")
+            Assert.True(Svc.Preview.PipelinedFrames > 0, "待たない読み戻しを使っていない");
 
         Assert.Equal(0xFF00FF00u, await CenterAfterSwitch(RenderBackend.Cpu));
         Assert.False(Svc.Preview.IsGpuActive);

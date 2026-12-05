@@ -794,4 +794,119 @@ public class GpuTransferTests
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
+
+    // ---- プレビューの待たない読み戻し (設計書 22.82) ----
+
+    /// <summary>
+    /// 読み戻しを始めて (BeginRenderToBitmap)、次のフレームを描いたあとで受け取っても (EndRenderToBitmap)、
+    /// 待って読み戻すのと同じ絵が、描いた順に返る。途中で大きさが変わっても正しい。
+    /// </summary>
+    [Theory]
+    [InlineData(SKColorType.Bgra8888)]
+    [InlineData(SKColorType.Rgba8888)]
+    public void Preview_async_readback_returns_the_same_frames_in_order(SKColorType type)
+    {
+        using var gpu = Gpu();
+        if (gpu == null) return;
+        var p = Moving();
+        using var sync = new RenderEngine(gpu) { Draft = true };
+        using var pipelined = new RenderEngine(gpu) { Draft = true };
+        SKBitmap Expected(int frame, int w, int h)
+        {
+            var bmp = new SKBitmap(new SKImageInfo(w, h, type, SKAlphaType.Premul));
+            sync.RenderToBitmap(p, p.Root, frame, bmp);
+            return bmp;
+        }
+        void Check(int frame, int w, int h)
+        {
+            using var got = new SKBitmap(new SKImageInfo(w, h, type, SKAlphaType.Premul));
+            Assert.True(pipelined.EndRenderToBitmap(got), $"frame {frame} を受け取れない: {pipelined.PipelinedReadbackError}");
+            using var want = Expected(frame, w, h);
+            var (mean, max) = Compare(want, got);
+            Assert.True(max <= 1, $"frame {frame} ({w}x{h}) が違う (順番のずれ?): 平均 {mean} 最大 {max}");
+        }
+
+        int W = p.Settings.Width, H = p.Settings.Height;
+        // 1 つ先まで描いてから受け取る (再生が間に合っていないときの流れ)
+        Assert.True(pipelined.BeginRenderToBitmap(p, p.Root, 0, W, H), pipelined.PipelinedReadbackError);
+        for (int f = 1; f < 8; f++)
+        {
+            Assert.True(pipelined.BeginRenderToBitmap(p, p.Root, f * 7, W, H));
+            Assert.Equal(2, pipelined.PendingReadbacks);
+            // 途中のフレームが上限まであるときは、描かずに断る
+            Assert.False(pipelined.BeginRenderToBitmap(p, p.Root, 59, W, H));
+            Check((f - 1) * 7, W, H);
+        }
+        Check(7 * 7, W, H);
+        Assert.Equal(0, pipelined.PendingReadbacks);
+        Assert.False(pipelined.EndRenderToBitmap(new SKBitmap(W, H)));
+
+        // 大きさが変わる (再生中の解像度): 途中のフレームがあるうちは断り、なくなれば新しい大きさで描ける
+        Assert.True(pipelined.BeginRenderToBitmap(p, p.Root, 10, W, H));
+        Assert.False(pipelined.BeginRenderToBitmap(p, p.Root, 11, W / 2, H / 2));
+        Check(10, W, H);
+        Assert.True(pipelined.BeginRenderToBitmap(p, p.Root, 11, W / 2, H / 2));
+        Check(11, W / 2, H / 2);
+
+        // 捨てたフレームは受け取れない
+        Assert.True(pipelined.BeginRenderToBitmap(p, p.Root, 12, W / 2, H / 2));
+        pipelined.DropPendingReadbacks();
+        Assert.Equal(0, pipelined.PendingReadbacks);
+        Assert.True(pipelined.BeginRenderToBitmap(p, p.Root, 13, W / 2, H / 2));
+        Check(13, W / 2, H / 2);
+    }
+
+    [Fact]
+    public void Preview_async_readback_is_not_used_on_cpu()
+    {
+        var p = Moving();
+        using var cpu = new RenderEngine();
+        Assert.False(cpu.BeginRenderToBitmap(p, p.Root, 0, p.Settings.Width, p.Settings.Height));
+        Assert.Equal(0, cpu.PendingReadbacks);
+    }
+
+    /// <summary>
+    /// プレビューの読み戻しを、待って読む (RenderToBitmap) のと、待たずに読む (1 つ先を描いてから受け取る) ので、
+    /// 1080p の 1 フレームの時間を比べて出す (確かめるのは、どちらも描けることだけ)。
+    /// </summary>
+    [Fact]
+    public void Report_preview_async_readback_speed()
+    {
+        using var gpu = Gpu();
+        if (gpu == null) return;
+        var p = Moving();
+        p.Settings.Width = 1920; p.Settings.Height = 1080;
+        for (int i = 0; i < 30; i++) Shape(p, 10 + i, i % 2 == 0 ? "#80C0FF" : "#FF8040", i % 4, 200, (i % 6 - 3) * 250, (i / 6 - 2) * 180);
+        int W = p.Settings.Width, H = p.Settings.Height;
+        const int Frames = 120;
+        using var dest = new SKBitmap(new SKImageInfo(W, H, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var rgba = new SKBitmap(new SKImageInfo(W, H, SKColorType.Rgba8888, SKAlphaType.Premul));
+        double Sync(SKBitmap target)
+        {
+            using var e = new RenderEngine(gpu) { Draft = true };
+            for (int f = 0; f < 20; f++) e.RenderToBitmap(p, p.Root, f, target);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int f = 0; f < Frames; f++) e.RenderToBitmap(p, p.Root, f % 60, target);
+            return sw.Elapsed.TotalMilliseconds / Frames;
+        }
+        double Pipelined()
+        {
+            using var e = new RenderEngine(gpu) { Draft = true };
+            void Run(int n)
+            {
+                for (int f = 0; f < n; f++)
+                {
+                    Assert.True(e.BeginRenderToBitmap(p, p.Root, f % 60, W, H), e.PipelinedReadbackError);
+                    if (e.PendingReadbacks > 1) Assert.True(e.EndRenderToBitmap(dest));
+                }
+                while (e.PendingReadbacks > 0) Assert.True(e.EndRenderToBitmap(dest));
+            }
+            Run(20);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Run(Frames);
+            return sw.Elapsed.TotalMilliseconds / Frames;
+        }
+        for (int round = 0; round < 3; round++)
+            Console.WriteLine($"BENCH preview readback 1080p ({gpu.Renderer}): sync {Sync(dest):F2} ms (RGBA へ {Sync(rgba):F2} ms) / async {Pipelined():F2} ms");
+    }
 }
