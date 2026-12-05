@@ -389,11 +389,16 @@ public sealed class MainWindow : Window, IShell
     {
         if (_closingConfirmed || !_session.IsDirty) { SaveWindowPlacement(); return; }
         e.Cancel = true;
-        if (await EditorCommands.ConfirmDiscardAsync())
+        try
         {
-            _closingConfirmed = true;
-            Close();
+            if (await EditorCommands.ConfirmDiscardAsync())
+            {
+                _closingConfirmed = true;
+                Close();
+            }
         }
+        // 確かめられなかったときは閉じない (保存していない内容を失わないように)。編集中の内容は CrashHandler が保存する
+        catch (Exception ex) { CrashHandler.HandleUiException(ex, DateTime.UtcNow); }
     }
 
     /// <summary>メニューに出すフォルダ: ホームは ~ にし、長ければ後ろの 2 階層だけにする。</summary>

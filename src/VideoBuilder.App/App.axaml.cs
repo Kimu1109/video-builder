@@ -17,6 +17,8 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // 予期しない例外で、編集中の内容を失ったままアプリが落ちないようにする
+            CrashHandler.Install();
             var args = desktop.Args ?? Array.Empty<string>();
             int lang = Array.IndexOf(args, "--lang");
             if (lang >= 0 && lang + 1 < args.Length)

@@ -360,8 +360,8 @@ public sealed class PreferencesDialog : DialogBase
         async void ShowDecode()
         {
             // デバイスを開いて確かめるので、少し時間がかかることがある
-            var text = await Task.Run(VideoBuilder.Media.HardwareDecoding.Describe);
-            decodeInfo.Text = text;
+            try { decodeInfo.Text = await Task.Run(VideoBuilder.Media.HardwareDecoding.Describe); }
+            catch (Exception ex) { decodeInfo.Text = "確認できませんでした: " + ex.Message; CrashHandler.Log("デコードの確認", ex); }
         }
         page.Children.Add(Row("動画のデコード", Combo(new[] { "自動 (GPU があれば使う)", "ソフトウェアのみ" }, s.HardwareDecode == VideoBuilder.Media.HardwareDecodeMode.Auto ? 0 : 1, i =>
         {
