@@ -80,8 +80,7 @@ public static class ProjectSerializer
         using var fs = File.OpenRead(path);
         using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
         var entry = zip.GetEntry("project.json") ?? throw new InvalidDataException("project.json が見つかりません");
-        using var reader = new StreamReader(entry.Open());
-        var project = FromJson(reader.ReadToEnd());
+        var project = FromJson(ZipLimits.ReadText(entry, ZipLimits.Json));
         ProjectMedia.ResolveMovedFiles(project, path);
         return project;
     }

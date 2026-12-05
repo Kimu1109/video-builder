@@ -271,8 +271,7 @@ public sealed class TemplatePackage
             if (pkg.Meta.FormatVersion > TemplateMeta.CurrentFormatVersion)
                 throw new InvalidDataException($"このテンプレートは新しいバージョン (形式 {pkg.Meta.FormatVersion}) で作られています");
             var entry = zip.GetEntry("content.json") ?? throw new InvalidDataException("content.json が見つかりません");
-            string json;
-            using (var r = new StreamReader(entry.Open())) json = r.ReadToEnd();
+            string json = ZipLimits.ReadText(entry, ZipLimits.Json);
             var content = JsonSerializer.Deserialize<Content>(json, ProjectSerializer.Options) ?? new Content();
             if (content.Scenes.Count == 0) throw new InvalidDataException("テンプレートが空です");
             // プロジェクトと同じ補正 (増えたパラメータを既定値で補うなど) をかける
@@ -297,7 +296,7 @@ public sealed class TemplatePackage
         var entry = zip.GetEntry(entryName);
         if (entry == null) { zip.Dispose(); throw new FileNotFoundException(entryName); }
         // 展開したものをメモリに置かず、読み終わったら ZIP も閉じる
-        return new OwningStream(entry.Open(), zip);
+        return new OwningStream(ZipLimits.Open(entry, ZipLimits.Asset), zip);
     }
 
     private sealed class OwningStream(Stream inner, IDisposable owner) : Stream
@@ -352,18 +351,13 @@ public sealed class TemplatePackage
     {
         var entry = zip.GetEntry("meta.json");
         if (entry == null) return null;
-        using var r = new StreamReader(entry.Open());
-        return JsonSerializer.Deserialize<TemplateMeta>(r.ReadToEnd(), ProjectSerializer.Options);
+        return JsonSerializer.Deserialize<TemplateMeta>(ZipLimits.ReadText(entry, ZipLimits.Meta), ProjectSerializer.Options);
     }
 
     private static byte[]? ReadBytes(ZipArchive zip, string name)
     {
         var entry = zip.GetEntry(name);
-        if (entry == null) return null;
-        using var s = entry.Open();
-        using var ms = new MemoryStream();
-        s.CopyTo(ms);
-        return ms.ToArray();
+        return entry == null ? null : ZipLimits.ReadBytes(entry, ZipLimits.Image);
     }
 
     private static void WriteText(ZipArchive zip, string name, string content)
