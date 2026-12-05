@@ -657,6 +657,21 @@ public class ScriptAndPluginTests
     }
 
     [Fact]
+    public void Lua_errors_of_many_objects_do_not_pile_up()
+    {
+        // エラーのあるスクリプトを持つオブジェクトを、上限より多く描く (消したオブジェクトのエラーが残り続けていた)
+        TimelineObject? last = null;
+        for (int i = 0; i < ScriptEffect.MaxErrors + 50; i++)
+        {
+            var (p, o, _) = WithScript("obj.ox = = 1");
+            Pixel(p, 0, 160, 120);
+            last = o;
+        }
+        Assert.InRange(ScriptEffect.ErrorCount, 1, ScriptEffect.MaxErrors);
+        Assert.NotNull(ScriptEffect.ErrorOf(last!.Id));                       // 最近のものは残っている
+    }
+
+    [Fact]
     public void Lua_string_rep_works_but_cannot_make_a_huge_string()
     {
         var (p, o, fx) = WithScript("obj.ox = #string.rep('ab', 3, ',') * 10 + #('ab'):rep(0) + #string.rep(7, 1)");

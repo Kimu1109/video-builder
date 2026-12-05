@@ -111,15 +111,30 @@ public sealed class AppSettings
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
-    public static AppSettings Load()
+    public static AppSettings Load() => Load(AppPaths.SettingsFile);
+
+    /// <summary>
+    /// 設定ファイルを読む。読めなければ既定値にする。
+    /// 中身が壊れていたら settings.json.broken に移しておく (このあとの保存で上書きされて、元に戻せなくならないように)。
+    /// </summary>
+    internal static AppSettings Load(string path)
     {
+        string json;
         try
         {
-            if (File.Exists(AppPaths.SettingsFile))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(AppPaths.SettingsFile), Options) ?? new AppSettings();
+            if (!File.Exists(path)) return new AppSettings();
+            json = File.ReadAllText(path);
         }
-        catch { /* 壊れた設定ファイルは無視して既定値で起動する */ }
-        return new AppSettings();
+        catch { return new AppSettings(); }   // 読めない (権限など)。ファイルには触らない
+        try
+        {
+            return JsonSerializer.Deserialize<AppSettings>(json, Options) ?? new AppSettings();
+        }
+        catch (JsonException)
+        {
+            try { File.Move(path, path + ".broken", overwrite: true); } catch { /* 移せなくても既定値で起動する */ }
+            return new AppSettings();
+        }
     }
 
     /// <summary>この起動の間だけ変えている設定 (コマンドラインの指定など)。保存するときは元の値を書く。</summary>
@@ -136,12 +151,24 @@ public sealed class AppSettings
         _sessionOverrides.Add((s => EqualityComparer<T>.Default.Equals(get(s), value), s => set(s, original)));
     }
 
-    public void Save()
+    public void Save() => Save(AppPaths.SettingsFile);
+
+    private static readonly object SaveGate = new();
+
+    /// <summary>
+    /// 設定ファイルに書く。一時ファイルに書いてから置き換えるので、途中で失敗しても (容量不足・異常終了など)
+    /// 前の設定ファイルは壊れない。
+    /// </summary>
+    internal void Save(string path)
     {
         try
         {
-            Directory.CreateDirectory(AppPaths.ConfigDir);
-            File.WriteAllText(AppPaths.SettingsFile, ToJsonForSave());
+            var json = ToJsonForSave();
+            var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (dir != null) Directory.CreateDirectory(dir);
+            // 一時ファイルは 1 つなので、別のスレッドからの保存と重ならないようにする
+            lock (SaveGate)
+                Core.SafeFile.Write(path, s => s.Write(new System.Text.UTF8Encoding(false).GetBytes(json)));
         }
         catch { /* 保存できなくても編集は続けられる */ }
     }

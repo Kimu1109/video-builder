@@ -43,6 +43,20 @@ public sealed class ScriptEffect : IVideoEffect
 
     private static readonly ConcurrentDictionary<string, string> Errors = new();
 
+    /// <summary>
+    /// 覚えておくエラーの数。オブジェクトを消しても、ここからは消えないので、増え続けないよう上限を決める。
+    /// 超えたら全部忘れる (エラーのあるスクリプトは、描くたびに記録し直すので、表示が消えたままにはならない)。
+    /// </summary>
+    internal const int MaxErrors = 256;
+
+    internal static int ErrorCount => Errors.Count;
+
+    private static void SetError(string objectId, string message)
+    {
+        if (Errors.Count >= MaxErrors && !Errors.ContainsKey(objectId)) Errors.Clear();
+        Errors[objectId] = message;
+    }
+
     /// <summary>オブジェクトのスクリプトで直近に起きたエラー。なければ null。</summary>
     public static string? ErrorOf(string objectId) => Errors.GetValueOrDefault(objectId);
 
@@ -64,7 +78,7 @@ public sealed class ScriptEffect : IVideoEffect
             catch (InterpreterException ex) { c.Error = ex.DecoratedMessage ?? ex.Message; }
             _cache[code] = c;
         }
-        if (c.Function == null) { Errors[a.Object.Id] = c.Error ?? "スクリプトを読み込めません"; return s; }
+        if (c.Function == null) { SetError(a.Object.Id, c.Error ?? "スクリプトを読み込めません"); return s; }
 
         var ctx = a.Context;
         var p = ctx.Project;
@@ -110,14 +124,14 @@ public sealed class ScriptEffect : IVideoEffect
                 if (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore > MemoryLimit)
                 {
                     Disable(c, $"メモリを使いすぎるため中断しました ({MemoryLimit / (1024 * 1024)}MB まで)");
-                    Errors[o.Id] = c.Error!;
+                    SetError(o.Id, c.Error!);
                     return s;
                 }
                 if (co.Coroutine.State != CoroutineState.ForceSuspended) break;
                 executed += CheckInterval;
                 if (executed >= InstructionLimit)
                 {
-                    Errors[o.Id] = "処理が長すぎるため中断しました (無限ループになっていませんか?)";
+                    SetError(o.Id, "処理が長すぎるため中断しました (無限ループになっていませんか?)");
                     return s;
                 }
             }
@@ -134,14 +148,14 @@ public sealed class ScriptEffect : IVideoEffect
             };
             Errors.TryRemove(o.Id, out _);
         }
-        catch (InterpreterException ex) { Errors[o.Id] = ex.DecoratedMessage ?? ex.Message; }
+        catch (InterpreterException ex) { SetError(o.Id, ex.DecoratedMessage ?? ex.Message); }
         catch (OutOfMemoryException)
         {
             // 作ろうとした文字列が長すぎた (.NET の上限を超えた) など
             Disable(c, "メモリを使いすぎるため中断しました");
-            Errors[o.Id] = c.Error!;
+            SetError(o.Id, c.Error!);
         }
-        catch (Exception ex) { Errors[o.Id] = ex.Message; }
+        catch (Exception ex) { SetError(o.Id, ex.Message); }
         return s;
     }
 
