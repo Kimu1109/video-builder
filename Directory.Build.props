@@ -15,4 +15,11 @@
     <Copyright>Copyright (C) 2026 Kimu1109 and the video-builder contributors. LGPL-3.0-or-later</Copyright>
     <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
   </PropertyGroup>
+  <!-- CI では警告をエラーにする (dotnet build -p:StrictWarnings=true)。手元のビルドとリリースのビルドは止めない。
+       除くもの: CS0618 (古くなった API。SkiaSharp の SKFilterQuality など。移行は描画の結果が変わらないか確かめながら別に行う)、
+       NU1901〜NU1904 (依存するパッケージの脆弱性の通知。新しい通知が出るたびに、関係のない変更の CI が止まらないように) -->
+  <PropertyGroup Condition="'$(StrictWarnings)' == 'true'">
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0618;NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+  </PropertyGroup>
 </Project>

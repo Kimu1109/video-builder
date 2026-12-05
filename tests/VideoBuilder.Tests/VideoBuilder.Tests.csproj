@@ -9,6 +9,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
     <ProjectReference Include="../../src/VideoBuilder.Core/VideoBuilder.Core.csproj" />
     <ProjectReference Include="../../src/VideoBuilder.Editing/VideoBuilder.Editing.csproj" />
     <ProjectReference Include="../../src/VideoBuilder.Media/VideoBuilder.Media.csproj" />

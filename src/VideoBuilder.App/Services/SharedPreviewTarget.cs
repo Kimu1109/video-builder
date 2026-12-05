@@ -216,7 +216,7 @@ public sealed class SharedPreviewTarget
             }
             try
             {
-                if (texture.D3D != null)
+                if (texture.D3D != null && OperatingSystem.IsWindows())
                     await _surface.UpdateWithKeyedMutexAsync(image, (uint)SharedD3DTexture.PresentKey, (uint)SharedD3DTexture.DrawKey);
                 else
                     await _surface.UpdateAsync(image);

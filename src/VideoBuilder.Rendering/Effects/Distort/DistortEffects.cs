@@ -235,7 +235,7 @@ public static partial class Effects
             return Redraw(s, a, padL, padT, padR, padB, (c, x, y) =>
             {
                 c.Translate(x, y);
-                c.Concat(ref quad);
+                c.Concat(in quad);
                 c.DrawImage(s.Image, 0, 0, paint);
             });
         }

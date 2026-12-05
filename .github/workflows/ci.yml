@@ -4,6 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# ワークフローのトークンは読み取りだけにする (CI は何も書き込まない)
+permissions:
+  contents: read
+
+# 同じ PR に続けて push したら、古い実行は止める (main への push は全部最後まで動かす)
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Linux の x64 と arm64 (設計書 22.36)。arm64 は GitHub の arm64 ランナーで、エミュレーションなしで動かす
@@ -37,12 +47,34 @@ jobs:
           echo "LD_LIBRARY_PATH=$HOME/ffmpeg/lib" >> "$GITHUB_ENV"
           echo "VIDEO_BUILDER_FFMPEG=$HOME/ffmpeg/lib" >> "$GITHUB_ENV"
       - name: Build
-        run: dotnet build -warnaserror:CS8600,CS8602,CS8604
+        # 警告はエラーにする (Directory.Build.props の StrictWarnings。古くなった API の警告などは除く)
+        run: dotnet build -p:StrictWarnings=true
       - name: Test
         # X サーバー (仮想) の上で動かし、ほかのアプリからのドロップ (XDND) のテストも実行する
+        if: ${{ !(matrix.runner == 'ubuntu-24.04' && github.event_name != 'pull_request') }}
         run: xvfb-run -a dotnet test --no-build
         env:
           VB_REQUIRE_FFMPEG: "1"
+      # main への push と手で動かしたときは、x64 でカバレッジも集める。計測を入れると画素の処理がとても遅くなる
+      # (テストの時間が 10 倍以上) ので、PR では集めない
+      - name: Test with coverage
+        if: ${{ matrix.runner == 'ubuntu-24.04' && github.event_name != 'pull_request' }}
+        run: xvfb-run -a dotnet test --no-build --collect:"XPlat Code Coverage" --results-directory coverage
+        env:
+          VB_REQUIRE_FFMPEG: "1"
+      - name: Summarize coverage
+        if: ${{ matrix.runner == 'ubuntu-24.04' && github.event_name != 'pull_request' }}
+        run: |
+          dotnet tool install --global dotnet-reportgenerator-globaltool --version 5.6.2
+          reportgenerator -reports:"coverage/**/coverage.cobertura.xml" -targetdir:coverage/report \
+            -reporttypes:"MarkdownSummaryGithub;Html" -assemblyfilters:"-*Tests*"
+          cat coverage/report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage
+        if: ${{ matrix.runner == 'ubuntu-24.04' && github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/report
 
   # Windows の GPU 描画 (ANGLE) を確かめる (設計書 22.35)。ランナーに GPU はないので、ソフトウェアの Direct3D 11 (WARP) で動かす。
   # x64 と arm64 (Windows on ARM。ARM64 の ANGLE・Direct3D 11 で、エミュレーションなしで動かす)
@@ -57,7 +89,48 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build -p:StrictWarnings=true
       - name: Test GPU rendering
         env:
           VB_REQUIRE_GPU: "1"
-        run: dotnet test tests/VideoBuilder.Tests --filter "FullyQualifiedName~Gpu" --logger "console;verbosity=normal"
+        run: dotnet test tests/VideoBuilder.Tests --no-build --filter "FullyQualifiedName~Gpu" --logger "console;verbosity=normal"
+      # GPU 以外のテストも Windows で動かす (パスの区切り・ファイルのロックなど、OS による違いを見つける)。
+      # FFmpeg はないので、FFmpeg を使うテストは飛ばす。x64 だけで動かす
+      - name: Test everything else
+        if: matrix.runner == 'windows-latest'
+        run: dotnet test --no-build --filter "FullyQualifiedName!~Gpu"
+
+  # macOS (Apple Silicon) のテスト (配布物を作る package.yml 以外では、macOS で動かしていなかった)。
+  # Linux と同じく FFmpeg 9 を作って、FFmpeg を使うテストも動かす
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install codec libraries
+        run: |
+          brew install nasm pkgconf x264 x265 libvpx dav1d opus lame
+          # 作った FFmpeg はこれらのライブラリを (版の入った名前で) 参照するので、版が変わったら作り直す
+          echo "CODECS=$(brew list --versions x264 x265 libvpx dav1d opus lame | shasum | cut -c1-16)" >> "$GITHUB_ENV"
+      - name: Cache FFmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/ffmpeg/build.sh') }}-${{ env.CODECS }}
+      - name: Build FFmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: packaging/ffmpeg/build.sh --prefix "$HOME/ffmpeg"
+      - name: Use FFmpeg
+        run: |
+          echo "$HOME/ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "VIDEO_BUILDER_FFMPEG=$HOME/ffmpeg/lib" >> "$GITHUB_ENV"
+      - name: Build
+        run: dotnet build -p:StrictWarnings=true
+      - name: Test
+        run: dotnet test --no-build
+        env:
+          VB_REQUIRE_FFMPEG: "1"

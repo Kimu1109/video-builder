@@ -126,12 +126,13 @@ public sealed unsafe class XdndDropTarget : IDisposable
     {
         int fd = X.XConnectionNumber(_display);
         var ev = new XEvent();
+        // ループの中で stackalloc すると、回るたびにスタックを使い切っていくので、外で 1 回だけ確保する
+        var pfd = stackalloc PollFd[2];
         while (!_quit)
         {
             if (X.XPending(_display) == 0)
             {
                 // X のイベントか終了の合図 (eventfd) が来るまで眠る。eventfd がなければ、終了を確かめられるよう最大 100ms ずつ
-                var pfd = stackalloc PollFd[2];
                 pfd[0] = new PollFd { fd = fd, events = Libc.POLLIN };
                 pfd[1] = new PollFd { fd = _wake, events = Libc.POLLIN };
                 Libc.poll(pfd, _wake >= 0 ? 2UL : 1UL, _wake >= 0 ? -1 : 100);

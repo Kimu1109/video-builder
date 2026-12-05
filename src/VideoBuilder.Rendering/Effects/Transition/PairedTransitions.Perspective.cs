@@ -90,7 +90,7 @@ public static partial class Effects
             {
                 c.Save();
                 var mtx = RectToQuad(src, q);
-                c.Concat(ref mtx);
+                c.Concat(in mtx);
                 c.ClipRect(src, SKClipOperation.Intersect, true);
                 c.DrawImage(s.Image, 0, 0, paint);
                 c.Restore();
@@ -157,7 +157,7 @@ public static partial class Effects
                 c.Restore();
             }
             c.Save();
-            c.Concat(ref reflect);
+            c.Concat(in reflect);
             c.ClipPath(flap, SKClipOperation.Intersect, true);
             // 裏面: 絵が透けて見える白っぽい紙
             using (var cf = SKColorFilter.CreateLighting(new SKColor(90, 90, 90), new SKColor(170, 170, 170)))

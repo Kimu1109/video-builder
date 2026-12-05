@@ -360,7 +360,7 @@ public class ProjectMediaTests : IDisposable
 
     private string Touch(string relative, string content = "x")
     {
-        var path = Path.Combine(_dir, relative);
+        var path = Path.GetFullPath(Path.Combine(_dir, relative));   // Windows では区切りを \ にそろえる (見つけたファイルのパスと比べる)
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
         return path;

@@ -38,7 +38,7 @@ public sealed class ClipPanel : UserControl
     /// <summary>速度の表示 (1 倍は「標準」)。</summary>
     public static string SpeedLabel(double speed) => speed == 1 ? L.T("標準 (1 倍)") : $"{speed:0.##}x";
 
-    public static string[] Transitions => new[] { "なし" }.Concat(EffectRegistry.TransitionTypes).ToArray();
+    public static string[] TransitionNames => new[] { "なし" }.Concat(EffectRegistry.TransitionTypes).ToArray();
 
     public ClipPanel()
     {
@@ -177,7 +177,7 @@ public sealed class ClipPanel : UserControl
     /// <summary>切り替え効果の種類 (0 = なし)。分類のメニュー + 検索で選ぶ (設計書 22.69)。index が -1 なら空欄 (選んだクリップで違う)。</summary>
     private static GroupedChoiceBox TransitionChoice(int index, Action<int> changed)
     {
-        var box = new GroupedChoiceBox(Transitions, TransitionCatalog.GroupsWithOffset(1), TransitionCatalog.KeywordsWithOffset(1)) { PlaceholderText = "(クリップによって違う)" };
+        var box = new GroupedChoiceBox(TransitionNames, TransitionCatalog.GroupsWithOffset(1), TransitionCatalog.KeywordsWithOffset(1)) { PlaceholderText = "(クリップによって違う)" };
         box.SelectedIndex = index;
         box.Changed += changed;
         return box;
@@ -261,7 +261,7 @@ public sealed class ClipPanel : UserControl
         return Combo(names.ToArray(), index, i => changed(values[i]));
     }
 
-    private TextBox TextInput(string value, string watermark, bool multiline, Action<string> changed)
+    private TextBox MakeTextInput(string value, string watermark, bool multiline, Action<string> changed)
     {
         var box = new TextBox { Text = value, Watermark = watermark, AcceptsReturn = multiline, TextWrapping = TextWrapping.Wrap, MinHeight = multiline ? 56 : 0 };
         box.TextChanged += (_, _) => { if (box.Text != value) { value = box.Text ?? ""; changed(value); } };
@@ -435,7 +435,7 @@ public sealed class ClipPanel : UserControl
         if (c.Kind == StoryClipKind.Title)
         {
             Heading("タイトル");
-            _body.Children.Add(TextInput(c.Text, "タイトルの文字", true, v => Apply("タイトルの文字", x => x.Text = v, "title:" + c.Id)));
+            _body.Children.Add(MakeTextInput(c.Text, "タイトルの文字", true, v => Apply("タイトルの文字", x => x.Text = v, "title:" + c.Id)));
             Row("文字色", ColorBox(c.TextColor, v => Apply("文字色の変更", x => x.TextColor = v, "tcolor:" + c.Id)));
             Row("背景色", ColorBox(c.Background, v => Apply("背景色の変更", x => x.Background = v, "bg:" + c.Id)));
             Row("大きさ", ScaleCombo(c.TextScale, v => Apply("文字の大きさ", x => x.TextScale = v)));
@@ -445,7 +445,7 @@ public sealed class ClipPanel : UserControl
         else
         {
             Heading("キャプション");
-            CaptionBox = TextInput(c.Caption, "映像に重ねる文字 (空なら出さない)", true, v => Apply("キャプションの変更", x => x.Caption = v, "caption:" + c.Id));
+            CaptionBox = MakeTextInput(c.Caption, "映像に重ねる文字 (空なら出さない)", true, v => Apply("キャプションの変更", x => x.Caption = v, "caption:" + c.Id));
             _body.Children.Add(CaptionBox);
             Row("位置", Combo(Placements, (int)c.CaptionPlacement, i => Apply("キャプションの位置", x => x.CaptionPlacement = (CaptionPlacement)i)));
             Row("文字色", ColorBox(c.TextColor, v => Apply("文字色の変更", x => x.TextColor = v, "tcolor:" + c.Id)));

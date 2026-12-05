@@ -24,6 +24,10 @@ on:
       - .github/workflows/package.yml
       - src/VideoBuilder.Media/FFmpegLoader.cs
 
+# ワークフローのトークンは読み取りだけにする。Release を作る release ジョブだけが、書き込みの権限を持つ
+permissions:
+  contents: read
+
 env:
   # NVENC のヘッダ。13.x は新しいドライバ (570 以降) でないと NVENC が使えないので 12.1 にする (Ubuntu 24.04 と同じ)
   NV_CODEC_HEADERS_COMMIT: 1889e62e2d35ff7aa9baca2bceb14f053785e6f1   # n12.1.14.0

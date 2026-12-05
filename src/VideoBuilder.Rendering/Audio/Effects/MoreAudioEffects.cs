@@ -121,7 +121,7 @@ public static partial class AudioEffects
         {
             public Biquad2 Hp1, Hp2, Lp1, Lp2, Band;
             public DelayLine Delay = null!;
-            public float Comb1, Comb2, Comb3;
+            public float Comb1;
             public object? Pitch;
             public SoundGenerator Hiss = new(0x2545F4914F6CDD1D);
             public float[] HissBuf = Array.Empty<float>();

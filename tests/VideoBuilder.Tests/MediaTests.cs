@@ -368,7 +368,30 @@ public class HardwareDecodingTests : IDisposable
             Assert.Equal("ソフトウェア", off.DecoderName);
             Assert.Null(off.HardwareError);                           // 使わない設定なら試してもいない
             if (!r.IsHardware) Assert.False(string.IsNullOrEmpty(r.HardwareError));
-            for (int i = 0; i < Times.Length; i++) Assert.Equal(software[i], auto[i]);
+            for (int i = 0; i < Times.Length; i++)
+            {
+                var (a, b) = (software[i], auto[i]);
+                if (a.AsSpan().SequenceEqual(b)) continue;
+                long total = 0; int max = 0;
+                for (int k = 0; k < Math.Min(a.Length, b.Length); k++) { int d = Math.Abs(a[k] - b[k]); total += d; max = Math.Max(max, d); }
+                double mean = (double)total / Math.Max(1, a.Length);
+                string where = $"{Times[i]} 秒のフレーム ({r.DecoderName}): 長さ {a.Length}/{b.Length} mean={mean:0.000} max={max}";
+                // GPU がなければ、ソフトウェアでデコードするので同じ絵になる
+                Assert.True(r.IsHardware, "違う: " + where);
+                // GPU でデコードできる環境 (macOS の CI の VideoToolbox など) では、絵がわずかに違うことがある
+                // (VideoToolbox: mean 1.7・max 138。並べ直しなど変換の違いではなく、写した YUV がすでに違う)。
+                // 同じ時刻のフレームであること (シークで別のフレームを返していないこと) を確かめる:
+                // ほかの時刻のソフトウェアのフレームより、同じ時刻のものにいちばん近い
+                Console.WriteLine("BENCH hwdec differs: " + where);
+                Assert.Equal(a.Length, b.Length);
+                for (int j = 0; j < Times.Length; j++)
+                {
+                    if (Times[j] == Times[i]) continue;
+                    long other = 0;
+                    for (int k = 0; k < b.Length; k++) other += Math.Abs(software[j][k] - b[k]);
+                    Assert.True(total < other, $"{Times[j]} 秒のフレームの方が近い: " + where);
+                }
+            }
         }
     }
 
@@ -448,7 +471,7 @@ public class HardwareDecodingTests : IDisposable
     /// 以前は共有のデバイスを参照を増やさずに返していたので、その間に手放されると解放済みのものを使って落ちた。
     /// </summary>
     [Fact]
-    public void Devices_can_be_reset_while_another_thread_opens_videos()
+    public async Task Devices_can_be_reset_while_another_thread_opens_videos()
     {
         if (!_ready) return;
         HardwareDecoding.Mode = HardwareDecodeMode.Auto;
@@ -464,7 +487,7 @@ public class HardwareDecodingTests : IDisposable
             }
         })).ToArray();
         while (!stop.IsCancellationRequested) { HardwareDecoding.ResetDevices(); Thread.Sleep(1); }
-        Task.WaitAll(readers);
+        await Task.WhenAll(readers);
         Assert.True(opened > 0);
     }
 

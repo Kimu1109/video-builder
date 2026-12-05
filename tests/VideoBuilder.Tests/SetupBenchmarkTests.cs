@@ -12,7 +12,7 @@ public class SetupBenchmarkTests
     {
         var steps = new List<(string Step, string? Name, double Fraction)>();
         var progress = new SyncProgress<(string, string?, double)>(steps.Add);
-        var r = SetupBenchmark.Run(new SetupBenchmark.Options { RenderFrames = 3, DecodeFrames = 3, ExportFrames = 4 }, progress);
+        var r = SetupBenchmark.Run(new SetupBenchmark.Options { RenderFrames = 3, DecodeFrames = 3, ExportFrames = 4 }, progress, TestContext.Current.CancellationToken);
         Console.WriteLine($"BENCH setup elapsed={r.Elapsed.TotalSeconds:0.0}s " + string.Join(" ", r.Render.Select(t => $"{t.Renderer}={t.WithReadbackMs:0.0}/{t.RenderOnlyMs:0.0}{t.Error}")));
 
         var cpu = Assert.Single(r.Render, t => t.IsCpu);
@@ -34,7 +34,9 @@ public class SetupBenchmarkTests
         Assert.Equal("完了", steps[^1].Step);
         Assert.Equal(1, steps[^1].Fraction);
         Assert.True(steps.Zip(steps.Skip(1)).All(p => p.First.Fraction <= p.Second.Fraction));
-        Assert.Contains(steps, p => p.Name != null && p.Step.Contains("{0}"));
+        // GPU やエンコーダを測ったときは、その名前を入れて知らせる (FFmpeg も GPU もない環境では、CPU の描画だけを測る)
+        if (r.Render.Any(t => !t.IsCpu) || r.Encoders.Count > 0)
+            Assert.Contains(steps, p => p.Name != null && p.Step.Contains("{0}"));
     }
 
     [Fact]

@@ -174,10 +174,12 @@ public class TextDecorationTests
     [Fact]
     public void Vertical_text_stacks_characters_and_rotates_long_vowels()
     {
-        using var horizontal = Text("あいう", default);
-        using var vertical = Text("あいう", new Generators.TextDecor(true, false, false));
-        Assert.True(horizontal.Width > horizontal.Height * 2);
-        Assert.True(vertical.Height > vertical.Width * 2);
+        // 4 文字にする: 行の高さ (縦書きでは列の幅) は既定の書体で決まり、書体によっては 1.5 文字分ほどになる (3 文字では 2 倍に届かない)
+        using var horizontal = Text("あいうえ", default);
+        using var vertical = Text("あいうえ", new Generators.TextDecor(true, false, false));
+        string faces = $"(書体: {SKTypeface.Default.FamilyName}, あ: {SKFontManager.Default.MatchCharacter('あ')?.FamilyName})";
+        Assert.True(horizontal.Width > horizontal.Height * 2, $"横書き: {horizontal.Width}x{horizontal.Height} {faces}");
+        Assert.True(vertical.Height > vertical.Width * 2, $"縦書き: {vertical.Width}x{vertical.Height} {faces}");
 
         // 長音は縦書きでは縦向きになる
         var flat = Bounds(Text("ー", default));

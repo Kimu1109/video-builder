@@ -267,8 +267,10 @@ public class PluginCommandTests
             {
                 using var image = engine.RenderImage(project, project.Root, frame);
                 using var bmp = SkiaSharp.SKBitmap.FromImage(image);
-                var px = bmp.GetPixel(bmp.Width / 2, bmp.Height / 2);
-                Assert.True(px.Red > 200 && px.Green < 60, $"{frame} フレーム目に帯がありません: {px}");
+                // 真ん中の行に帯の色があるか (真ん中の 1 画素だけだと、書体によっては帯の上の文字に当たる。帯は文字の後ろの箱で、幅は 150 画素ほど)
+                int y = bmp.Height / 2, band = 0;
+                for (int x = 0; x < bmp.Width; x++) { var c = bmp.GetPixel(x, y); if (c.Red > 200 && c.Green < 60) band++; }
+                Assert.True(band >= 32, $"{frame} フレーム目に帯がありません: {band}/{bmp.Width} 画素、真ん中は {bmp.GetPixel(bmp.Width / 2, y)}");
             }
         }
 

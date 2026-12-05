@@ -130,7 +130,7 @@ public unsafe class XdndTests
         var finished = src.WaitFor(src.Atom("XdndFinished"));
         Assert.NotNull(finished);
         Assert.Equal(1, finished!.Value.l1.ToInt64() & 1); // 成功
-        Assert.True(done.Wait(2000));
+        Assert.True(done.Wait(2000, TestContext.Current.CancellationToken));
 
         lock (moved) Assert.Equal(new[] { (30, 20), (50, 40) }, moved);    // 画面上の位置 → ウィンドウ内の位置
         Assert.Equal(app, dropped!.Value.Window);

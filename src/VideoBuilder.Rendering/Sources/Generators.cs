@@ -393,7 +393,9 @@ public static class Generators
                             canvas.Save();
                             float edge = g.Span0 + (g.Span1 - g.Span0) * Math.Clamp(st.Fill, 0, 1);
                             var big = SKRect.Create(-1e5f, -1e5f, 2e5f, 2e5f);
-                            canvas.ClipRect(layout.Vertical ? new SKRect(big.Left, big.Top, big.Right, edge) : new SKRect(big.Left, big.Top, edge, big.Bottom));
+                            // 塗り終わったら切り取らない (字の形が送り幅の外にはみ出すところや、切り取りの縁の画素が、元の色のまま残るため)
+                            if (st.Fill < 1)
+                                canvas.ClipRect(layout.Vertical ? new SKRect(big.Left, big.Top, big.Right, edge) : new SKRect(big.Left, big.Top, edge, big.Bottom));
                             var fill = st.FillColor;
                             paint.Color = fill.WithAlpha((byte)Math.Clamp(fill.Alpha * st.Alpha, 0, 255));
                             DrawGlyph(canvas, font, paint, g, layout);

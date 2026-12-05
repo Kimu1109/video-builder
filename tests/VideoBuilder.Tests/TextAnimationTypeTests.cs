@@ -109,13 +109,30 @@ public class TextAnimationTypeTests
             var all = Extent(mid);
             Assert.True(red.Left >= 0 && red.Right < all.Right - 5, $"途中まで塗られていない: {red} / {all}");
         }
-        using (var done = Render(p, 60)) Assert.Equal(Extent(done), Extent(done, Red));       // 全部塗られる
+        // 全部塗られる。縁の半端に塗られた画素も数えるよう、明るさの境目は Extent の既定 (128) とそろえる。
+        // 縁は元の色 (白) の上に重ねて塗るので、白が少し混ざる (緑が 0 にならない)。赤が緑より十分強ければ塗られたとみなす
+        using (var done = Render(p, 60)) Assert.Equal(Extent(done), Extent(done, c => c.Red > 128 && c.Red - c.Green > 60));
 
         // 1 文字ずつ右から: 出始めの文字は、出終わった位置より右にある
         var (q, s) = TextProject("A", 7);
         using var early = Render(q, 4);
         using var settled = Render(q, 30);
         Assert.True(Extent(early, c => c.Red > 40).Left > Extent(settled).Left + 5, "右から入ってこない");
+    }
+
+    [Fact]
+    public void Karaoke_leaves_no_first_color_once_filled_even_where_letters_stick_out()
+    {
+        // 斜体は字の上の方が送り幅より右にはみ出す。塗り終わったら、そこも塗る色になる
+        var (p, t) = TextProject("ABCD", 15);
+        t.Main.Values["color2"] = "#FF0000";
+        t.Main.Values["italic"] = "1";
+        using var done = Render(p, 60);
+        // 塗られていない画素は元の色 (白) の明るい灰色 (赤 = 緑)。縁は白の上に赤を重ねるので、赤が緑より強いか、暗い
+        static bool Unfilled(SKColor c) => c.Green > 80 && c.Red < c.Green + 8;
+        var left = new List<string>();
+        for (int y = 0; y < done.Height; y++) for (int x = 0; x < done.Width; x++) if (Unfilled(done.GetPixel(x, y))) left.Add($"({x},{y})={done.GetPixel(x, y)}");
+        Assert.True(left.Count == 0, $"{left.Count}: " + string.Join(" ", left.Take(10)));
     }
 
     [Fact]
@@ -130,9 +147,15 @@ public class TextAnimationTypeTests
 
         // 線で描いてから塗る: 途中は輪郭だけ (塗った後より白いピクセルが少ない)
         var (q, _) = TextProject("■", 16);
-        int White(SKBitmap b) { int n = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) if (b.GetPixel(x, y).Red > 200) n++; return n; }
+        // 輪郭の線は細い (1.4 画素) ので、書体によって画素の境目にかかると、いちばん明るくても 200 に届かない (macOS の Lucida Grande で 192)。
+        // 半分より明るい画素を数える
+        int White(SKBitmap b) { int n = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) if (b.GetPixel(x, y).Red > 128) n++; return n; }
         using var outline = Render(q, 5);
         using var filled = Render(q, 30);
-        Assert.True(White(outline) > 0 && White(outline) < White(filled) / 2, $"{White(outline)} / {White(filled)}");
+        int Lit(SKBitmap b) { int n = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) if (b.GetPixel(x, y).Red > 20) n++; return n; }
+        int Brightest(SKBitmap b) { int m = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) m = Math.Max(m, b.GetPixel(x, y).Red); return m; }
+        Assert.True(White(outline) > 0 && White(outline) < White(filled) / 2,
+            $"{White(outline)} / {White(filled)} (少しでも明るい画素 {Lit(outline)}、いちばん明るい画素 {Brightest(outline)}。" +
+            $"書体: {SKTypeface.Default.FamilyName}, ■: {SKFontManager.Default.MatchCharacter('\u25A0')?.FamilyName})");
     }
 }

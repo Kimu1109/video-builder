@@ -45,6 +45,9 @@ public class ConverterTests
     [AvaloniaFact]
     public void Presets_switch_the_tabs_between_video_and_audio_settings()
     {
+        // 動画の形式は、ffmpeg にそのエンコーダがあるときだけ選べる (ffmpeg がなければ「音声をそのまま取り出す」だけになる)
+        var ffmpeg = FFmpegTools.FFmpegPath;
+        if (ffmpeg == null || !FFmpegTools.Encoders(ffmpeg).Contains("libx264")) return;
         Init();
         var w = new ConverterWindow();
         w.Show();
