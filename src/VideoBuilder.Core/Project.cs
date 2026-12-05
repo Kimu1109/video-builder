@@ -272,6 +272,13 @@ public sealed class Project
         }
     }
 
+    /// <summary>
+    /// 中身 (シーンなど) をそのまま共有し、素材の相対パスの表だけを差し替えた入れ物を作る (保存用)。
+    /// Project にプロパティを足したときは、ここにも足す。
+    /// </summary>
+    public Project WithMediaPaths(Dictionary<string, string> mediaPaths) =>
+        new() { FormatVersion = FormatVersion, Settings = Settings, Scenes = Scenes, Grid = Grid, MediaPaths = mediaPaths, Storyboard = Storyboard };
+
     /// <summary>レンダリングスレッドに渡すための複製。</summary>
     public Project Clone()
     {

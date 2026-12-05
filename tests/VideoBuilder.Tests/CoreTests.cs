@@ -403,6 +403,25 @@ public class ProjectMediaTests : IDisposable
     }
 
     [Fact]
+    public void Saving_does_not_change_the_project()
+    {
+        var img = Touch("work/media/a.png");
+        var p = WithImages(img);
+        ProjectSerializer.Save(p, Path.Combine(_dir, "work", "p.vbproj"));
+        Assert.Empty(p.MediaPaths);                                       // 相対パスの表は、保存したファイルにだけ入る
+        var q = ProjectSerializer.Load(Path.Combine(_dir, "work", "p.vbproj"));
+        Assert.Equal(Path.Combine("media", "a.png"), q.MediaPaths[img]);
+
+        // 保存に失敗しても (フォルダがない)、プロジェクトはそのまま
+        Assert.ThrowsAny<IOException>(() => ProjectSerializer.Save(q, Path.Combine(_dir, "nowhere", "sub", "p.vbproj")));
+        Assert.Equal(Path.Combine("media", "a.png"), q.MediaPaths[img]);
+        // 別の場所に保存しても、読み込んだときの表は変わらない
+        ProjectSerializer.Save(q, Path.Combine(_dir, "p2.vbproj"));
+        Assert.Equal(Path.Combine("media", "a.png"), q.MediaPaths[img]);
+        Assert.Equal(Path.Combine("work", "media", "a.png"), ProjectSerializer.Load(Path.Combine(_dir, "p2.vbproj")).MediaPaths[img]);
+    }
+
+    [Fact]
     public void Collect_copies_media_and_keeps_same_named_files_apart()
     {
         var a1 = Touch("one/a.png", "first");
@@ -668,3 +687,4 @@ public class SafeFileTests : IDisposable
         Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
     }
 }
+

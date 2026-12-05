@@ -64,11 +64,13 @@ public static class ProjectSerializer
 
     public static void Save(Project project, string path)
     {
-        ProjectMedia.UpdateRelativePaths(project, path);
+        // 渡されたプロジェクトは書き換えない (編集中のものや、画面と共有している複製が渡される)。
+        // 素材の相対パスの表は、保存するものにだけ入れる
+        var toSave = project.WithMediaPaths(ProjectMedia.RelativePaths(project, path));
         SafeFile.Write(path, fs =>
         {
             using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: true);
-            WriteEntry(zip, "project.json", ToJson(project));
+            WriteEntry(zip, "project.json", ToJson(toSave));
             WriteEntry(zip, "meta.json", JsonSerializer.Serialize(new { app = "video-builder", formatVersion = project.FormatVersion, savedAt = DateTime.UtcNow }, Options));
         });
     }
