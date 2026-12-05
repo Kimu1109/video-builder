@@ -261,6 +261,63 @@ public class ConversionTests
         Assert.Equal(1, parser.Feed("progress=end")!.Value.Fraction);
     }
 
+    // ---------------- ffmpeg コマンドを探す ----------------
+
+    [Fact]
+    public void Library_path_is_given_only_to_the_ffmpeg_of_the_development_prefix()
+    {
+        var prefix = Directory.CreateTempSubdirectory("vb-prefix-").FullName;
+        try
+        {
+            var lib = Directory.CreateDirectory(Path.Combine(prefix, "lib")).FullName;
+            Directory.CreateDirectory(Path.Combine(prefix, "bin"));
+            // --prefix に入れた開発用の FFmpeg (VIDEO_BUILDER_FFMPEG=<prefix>/lib)
+            Assert.Equal(lib, FFmpegTools.DevLibraryDirectory(Path.Combine(prefix, "bin", "ffmpeg"), lib));
+            Assert.Equal(lib, FFmpegTools.DevLibraryDirectory(Path.Combine(prefix, "bin", "ffmpeg"), lib + Path.DirectorySeparatorChar));
+            Assert.Equal(lib, FFmpegTools.DevLibraryDirectory(Path.Combine(lib, "ffmpeg"), lib));
+            // システムの ffmpeg には、隣に lib があっても足さない (/usr/bin/ffmpeg に /usr/lib を足していた)
+            Assert.Null(FFmpegTools.DevLibraryDirectory(Path.Combine(prefix, "bin", "ffmpeg"), null));
+            Assert.Null(FFmpegTools.DevLibraryDirectory("/usr/bin/ffmpeg", lib));
+            Assert.Null(FFmpegTools.DevLibraryDirectory("/usr/bin/ffmpeg", null));
+            // 指定したフォルダがなければ足さない
+            Assert.Null(FFmpegTools.DevLibraryDirectory(Path.Combine(prefix, "bin", "ffmpeg"), Path.Combine(prefix, "nolib")));
+        }
+        finally { Directory.Delete(prefix, true); }
+    }
+
+    [Fact]
+    public void A_tool_installed_later_is_found_and_a_removed_one_is_searched_again()
+    {
+        var dir = Directory.CreateTempSubdirectory("vb-tools-").FullName;
+        try
+        {
+            var name = "vb-fake-tool-" + Guid.NewGuid().ToString("N");
+            var file = Path.Combine(dir, OperatingSystem.IsWindows() ? name + ".exe" : name);
+            Assert.Null(FFmpegTools.Find(name, () => new[] { dir }));
+            File.WriteAllText(file, "");                                            // アプリを起動したあとに入れた
+            Assert.Equal(file, FFmpegTools.Find(name, () => new[] { dir }));
+            File.Delete(file);                                                      // 消えた
+            Assert.Null(FFmpegTools.Find(name, () => new[] { dir }));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Encoders_are_not_remembered_when_they_could_not_be_read()
+    {
+        if (OperatingSystem.IsWindows()) return;   // シェルスクリプトで ffmpeg の代わりをする
+        var dir = Directory.CreateTempSubdirectory("vb-encoders-").FullName;
+        try
+        {
+            var fake = Path.Combine(dir, "ffmpeg");
+            Assert.Empty(FFmpegTools.Encoders(fake));                               // 起動できない
+            File.WriteAllText(fake, "#!/bin/sh\nprintf 'Encoders:\\n ------\\n V....D libx264  H.264\\n A....D aac  AAC\\n'\n");
+            File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Assert.Equal(new[] { "aac", "libx264" }, FFmpegTools.Encoders(fake).Order());   // 入れたあとは取れる
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     // ---------------- ffmpeg コマンドで実際に変換する (ffmpeg がない環境では飛ばす) ----------------
 
     private static string? Tool => FFmpegTools.FFmpegPath;

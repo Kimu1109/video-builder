@@ -39,13 +39,19 @@ public static class FFmpegTools
     /// <summary>ffprobe コマンドの場所。見つからなければ null。</summary>
     public static string? FFprobePath => Find("ffprobe");
 
-    private static string? Find(string name)
+    private static string? Find(string name) => Find(name, SearchDirectories);
+
+    /// <summary>
+    /// コマンドを探す。見つかった場所は覚えておく (消えていたら探し直す)。
+    /// 見つからなかったことは覚えない: アプリを起動したあとに入れても、次に使うときに見つかるように。
+    /// </summary>
+    internal static string? Find(string name, Func<IEnumerable<string>> directories)
     {
         lock (Gate)
         {
-            if (Found.TryGetValue(name, out var known)) return known;
+            if (Found.TryGetValue(name, out var known) && known != null && File.Exists(known)) return known;
             string? hit = null;
-            foreach (var dir in SearchDirectories())
+            foreach (var dir in directories())
             {
                 try
                 {
@@ -54,7 +60,8 @@ public static class FFmpegTools
                 }
                 catch { }
             }
-            Found[name] = hit;
+            if (hit != null) Found[name] = hit;
+            else Found.Remove(name);
             return hit;
         }
     }
@@ -75,15 +82,29 @@ public static class FFmpegTools
         foreach (var a in args) psi.ArgumentList.Add(a);
         // --prefix に入れた開発用の FFmpeg は、コマンドからライブラリへの参照先 (RPATH) を持たないので、<prefix>/lib を教える。
         // 同梱したものは同じフォルダを見る (Linux は $ORIGIN、macOS は @loader_path、Windows は exe のフォルダ) ので要らない
-        var dir = Path.GetDirectoryName(exe);
-        var lib = dir == null ? null : Path.Combine(dir, "..", "lib");
-        if (lib != null && Directory.Exists(lib) && !OperatingSystem.IsWindows())
+        var lib = OperatingSystem.IsWindows() ? null : DevLibraryDirectory(exe, Environment.GetEnvironmentVariable("VIDEO_BUILDER_FFMPEG"));
+        if (lib != null)
         {
             string key = OperatingSystem.IsMacOS() ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH";
             var old = Environment.GetEnvironmentVariable(key);
-            psi.Environment[key] = string.IsNullOrEmpty(old) ? Path.GetFullPath(lib) : Path.GetFullPath(lib) + Path.PathSeparator + old;
+            psi.Environment[key] = string.IsNullOrEmpty(old) ? lib : lib + Path.PathSeparator + old;
         }
         return psi;
+    }
+
+    /// <summary>
+    /// exe が VIDEO_BUILDER_FFMPEG (開発用に --prefix へ入れた FFmpeg のライブラリのフォルダ) から見つけたものなら、
+    /// そのライブラリのフォルダを返す。それ以外 (同梱したもの・PATH にあるシステムの ffmpeg) は null。
+    /// システムの ffmpeg (/usr/bin/ffmpeg) に /usr/lib を足すと、読み込むライブラリが入れ替わることがあるので、決めた場所だけにする。
+    /// </summary>
+    internal static string? DevLibraryDirectory(string exe, string? envLibDir)
+    {
+        if (string.IsNullOrEmpty(envLibDir)) return null;
+        var lib = Path.TrimEndingDirectorySeparator(Path.GetFullPath(envLibDir));
+        var exeDir = Path.GetDirectoryName(Path.GetFullPath(exe));
+        var parent = Path.GetDirectoryName(lib);
+        bool fromPrefix = exeDir != null && (exeDir == lib || (parent != null && exeDir == Path.Combine(parent, "bin")));
+        return fromPrefix && Directory.Exists(lib) ? lib : null;
     }
 
     /// <summary>コマンドを実行して、標準出力を返す (短い問い合わせ用)。</summary>
@@ -110,7 +131,10 @@ public static class FFmpegTools
         var set = new HashSet<string>(StringComparer.Ordinal);
         try { set = ParseEncoders(RunForOutput(ffmpegPath, new[] { "-hide_banner", "-encoders" })); }
         catch { }
-        lock (Gate) EncoderCache[ffmpegPath] = set;
+        // 取れなかったとき (起動に失敗した・初めての起動が遅くて時間切れになったなど) は覚えない。
+        // 覚えると、GPU や x264 を使うプリセットが、アプリを起動し直すまで出なくなる
+        if (set.Count > 0)
+            lock (Gate) EncoderCache[ffmpegPath] = set;
         return set;
     }
 
