@@ -368,7 +368,15 @@ public class HardwareDecodingTests : IDisposable
             Assert.Equal("ソフトウェア", off.DecoderName);
             Assert.Null(off.HardwareError);                           // 使わない設定なら試してもいない
             if (!r.IsHardware) Assert.False(string.IsNullOrEmpty(r.HardwareError));
-            for (int i = 0; i < Times.Length; i++) Assert.Equal(software[i], auto[i]);
+            for (int i = 0; i < Times.Length; i++)
+            {
+                // 違ったら、どの時刻か・どのくらい違うかを出す (シークで別のフレームを返したのか、変換の違いか)
+                var (a, b) = (software[i], auto[i]);
+                if (a.AsSpan().SequenceEqual(b)) continue;
+                long total = 0; int max = 0;
+                for (int k = 0; k < Math.Min(a.Length, b.Length); k++) { int d = Math.Abs(a[k] - b[k]); total += d; max = Math.Max(max, d); }
+                Assert.Fail($"{Times[i]} 秒のフレームが違う ({r.DecoderName}): 長さ {a.Length}/{b.Length} mean={(double)total / Math.Max(1, a.Length):0.000} max={max}");
+            }
         }
     }
 
