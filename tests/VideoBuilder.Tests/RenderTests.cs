@@ -835,8 +835,21 @@ public class OptimizationTests
         return sb.ToString();
     }
 
+    /// <summary>
+    /// image を BGRA の SKBitmap にする。Diff はバイトを比べるので、相手 (BGRA) と並びをそろえる。
+    /// SKBitmap.FromImage は OS ごとの並び (macOS は RGBA) で取り出すので、使わない。
+    /// </summary>
+    private static SKBitmap Bgra(SKImage image)
+    {
+        var info = new SKImageInfo(image.Width, image.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var bmp = new SKBitmap(info);
+        Assert.True(image.ReadPixels(info, bmp.GetPixels(), info.RowBytes, 0, 0));
+        return bmp;
+    }
+
     private static (double Mean, int Max) Diff(SKBitmap a, SKBitmap b)
     {
+        Assert.Equal(a.ColorType, b.ColorType);   // バイトの並びが違うと、同じ絵でも大きな差になる
         var pa = a.Bytes; var pb = b.Bytes;
         Assert.Equal(pa.Length, pb.Length);
         long total = 0; int max = 0;
@@ -872,7 +885,7 @@ public class OptimizationTests
         using var parallel = PixelOps.DrawParallel(1280, 720, c => { c.RotateDegrees(3, 640, 360); c.DrawImage(image, 0, 0, paint); });
         using var single = new SKBitmap(src.Info);
         using (var c = new SKCanvas(single)) { c.Clear(SKColors.Transparent); c.RotateDegrees(3, 640, 360); c.DrawImage(image, 0, 0, paint); }
-        using var parallelBmp = SKBitmap.FromImage(parallel);
+        using var parallelBmp = Bgra(parallel);
         var (mean, max) = Diff(parallelBmp, single);
         Assert.True(mean < 0.05 && max <= 3, $"帯の境目で絵が変わっている: mean={mean:0.000} max={max}");
     }
@@ -1376,7 +1389,7 @@ public class OptimizationTests
             using var skia = new SKBitmap(new SKImageInfo(text.Width + pad * 2, text.Height + pad * 2, SKColorType.Bgra8888, SKAlphaType.Premul));
             using (var c = new SKCanvas(skia)) { c.Clear(SKColors.Transparent); c.DrawImage(text, pad, pad, paint); c.DrawImage(text, pad, pad); }
             using var ownImage = Effects.BorderOnCpu(text, size, blur / 2, pad, color)!;
-            using var own = SKBitmap.FromImage(ownImage);
+            using var own = Bgra(ownImage);
             var (mean, max) = Diff(own, skia);
             if (blur == 0) Assert.True(max <= 1, $"size={size}: max={max}");   // ぼかしなし: 同じ絵
             else Assert.True(mean < 1 && max < 40, $"size={size} blur={blur}: mean={mean:0.000} max={max}");

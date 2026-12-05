@@ -101,7 +101,8 @@ jobs:
         if: matrix.runner == 'windows-latest'
         run: dotnet test --no-build --filter "FullyQualifiedName!~Gpu"
 
-  # macOS のテスト (配布物を作る package.yml 以外では、macOS で動かしていなかった)。FFmpeg を使うテストは飛ばす
+  # macOS (Apple Silicon) のテスト (配布物を作る package.yml 以外では、macOS で動かしていなかった)。
+  # Linux と同じく FFmpeg 9 を作って、FFmpeg を使うテストも動かす
   macos:
     runs-on: macos-latest
     steps:
@@ -109,7 +110,27 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Install codec libraries
+        run: |
+          brew install nasm pkgconf x264 x265 libvpx dav1d opus lame
+          # 作った FFmpeg はこれらのライブラリを (版の入った名前で) 参照するので、版が変わったら作り直す
+          echo "CODECS=$(brew list --versions x264 x265 libvpx dav1d opus lame | shasum | cut -c1-16)" >> "$GITHUB_ENV"
+      - name: Cache FFmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/ffmpeg/build.sh') }}-${{ env.CODECS }}
+      - name: Build FFmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: packaging/ffmpeg/build.sh --prefix "$HOME/ffmpeg"
+      - name: Use FFmpeg
+        run: |
+          echo "$HOME/ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "VIDEO_BUILDER_FFMPEG=$HOME/ffmpeg/lib" >> "$GITHUB_ENV"
       - name: Build
         run: dotnet build -p:StrictWarnings=true
       - name: Test
         run: dotnet test --no-build
+        env:
+          VB_REQUIRE_FFMPEG: "1"

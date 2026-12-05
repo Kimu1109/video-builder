@@ -109,7 +109,9 @@ public class TextAnimationTypeTests
             var all = Extent(mid);
             Assert.True(red.Left >= 0 && red.Right < all.Right - 5, $"途中まで塗られていない: {red} / {all}");
         }
-        using (var done = Render(p, 60)) Assert.Equal(Extent(done), Extent(done, Red));       // 全部塗られる
+        // 全部塗られる。縁の半端に塗られた画素も数えるよう、明るさの境目は Extent の既定 (128) とそろえる
+        // (Red の 200 で比べると、書体によっては縁の 1 画素だけずれる)
+        using (var done = Render(p, 60)) Assert.Equal(Extent(done), Extent(done, c => c.Red > 128 && c.Green < 80));
 
         // 1 文字ずつ右から: 出始めの文字は、出終わった位置より右にある
         var (q, s) = TextProject("A", 7);
@@ -133,6 +135,7 @@ public class TextAnimationTypeTests
         int White(SKBitmap b) { int n = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) if (b.GetPixel(x, y).Red > 200) n++; return n; }
         using var outline = Render(q, 5);
         using var filled = Render(q, 30);
-        Assert.True(White(outline) > 0 && White(outline) < White(filled) / 2, $"{White(outline)} / {White(filled)}");
+        Assert.True(White(outline) > 0 && White(outline) < White(filled) / 2,
+            $"{White(outline)} / {White(filled)} (書体: {SKTypeface.Default.FamilyName}, ■: {SKFontManager.Default.MatchCharacter('\u25A0')?.FamilyName})");
     }
 }

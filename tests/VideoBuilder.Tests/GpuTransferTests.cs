@@ -702,9 +702,10 @@ public class GpuTransferTests
                 return stats;
             }
             try { Export("cpu.mp4", false); }
-            catch (AggregateException ex) when (!required)
+            // エンコーダが一覧にあっても、GPU やドライバがなければ開けない (TestThreads は元の例外をそのまま投げる)
+            catch (InvalidOperationException ex) when (!required)
             {
-                Console.WriteLine($"BENCH {codec}-export skipped: {ex.InnerException?.Message}");
+                Console.WriteLine($"BENCH {codec}-export skipped: {ex.Message}");
                 return;
             }
             Environment.SetEnvironmentVariable(directEnv, direct ? null : "0");

@@ -34,7 +34,9 @@ public class SetupBenchmarkTests
         Assert.Equal("完了", steps[^1].Step);
         Assert.Equal(1, steps[^1].Fraction);
         Assert.True(steps.Zip(steps.Skip(1)).All(p => p.First.Fraction <= p.Second.Fraction));
-        Assert.Contains(steps, p => p.Name != null && p.Step.Contains("{0}"));
+        // GPU やエンコーダを測ったときは、その名前を入れて知らせる (FFmpeg も GPU もない環境では、CPU の描画だけを測る)
+        if (r.Render.Any(t => !t.IsCpu) || r.Encoders.Count > 0)
+            Assert.Contains(steps, p => p.Name != null && p.Step.Contains("{0}"));
     }
 
     [Fact]
