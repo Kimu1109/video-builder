@@ -79,6 +79,9 @@ public sealed unsafe class VideoReader : IDisposable
     // AcceptHardwareFrames のとき: 置き場ごとに、メモリへ写さずに持っている GPU 上のフレーム (null ならなし)
     private readonly AVFrame*[] _hw = new AVFrame*[Slots];
     private SwsContext* _swsMaterialize;   // GPU 上のフレームをあとからメモリへ写して縮める (描画のスレッドで使うので _swsYuv とは別)
+    // NV12 (GPU から写したフレーム) を BGRA にする前に、yuv420p に並べ直す置き場 (PlanarForBgra)。_sws 用と _swsLate 用
+    private SwsContext* _repack, _repackLate;
+    private AVFrame* _planar, _planarLate;
 
     public string Path { get; }
     public int Width { get; }
@@ -531,6 +534,7 @@ public sealed unsafe class VideoReader : IDisposable
             return;
         }
         ReleaseYuv(index);
+        source = PlanarForBgra(source, ref _repack, ref _planar);
         _sws = ffmpeg.sws_getCachedContext(_sws, w, h, (AVPixelFormat)source->format, ow, oh,
             AVPixelFormat.AV_PIX_FMT_BGRA, (int)SwsFlags.SWS_BILINEAR, null, null, null);
         if (_sws == null) return;
@@ -739,17 +743,44 @@ public sealed unsafe class VideoReader : IDisposable
             MarkFullRange(sw, _hw[i]);
             var (ow, oh) = (FrameWidth, FrameHeight);
             if (StoreYuv(i, sw, ow, oh, ref _swsMaterialize)) { ReleaseHardware(i); return true; }
-            _swsLate = ffmpeg.sws_getCachedContext(_swsLate, sw->width, sw->height, (AVPixelFormat)sw->format, ow, oh,
+            var src = PlanarForBgra(sw, ref _repackLate, ref _planarLate);
+            _swsLate = ffmpeg.sws_getCachedContext(_swsLate, src->width, src->height, (AVPixelFormat)src->format, ow, oh,
                 AVPixelFormat.AV_PIX_FMT_BGRA, (int)SwsFlags.SWS_BILINEAR, null, null, null);
             if (_swsLate == null) return false;
-            MatchRange(_swsLate, sw);
+            MatchRange(_swsLate, src);
             var dst = new byte*[4] { _native[i], null, null, null };
             var stride = new int[4] { ow * 4, 0, 0, 0 };
-            ffmpeg.sws_scale(_swsLate, sw->data, sw->linesize, 0, sw->height, dst, stride);
+            ffmpeg.sws_scale(_swsLate, src->data, src->linesize, 0, src->height, dst, stride);
             ReleaseHardware(i);
             return true;
         }
         finally { ffmpeg.av_frame_free(&sw); }
+    }
+
+    /// <summary>
+    /// BGRA に変換するフレームが NV12 (GPU でデコードして写したもの) なら、yuv420p に並べ直したものを返す。
+    /// sws は NV12 から BGRA へは yuv420p からとは別の変換を使い、色の境目で値が大きく違う (最大 160 ほど)。
+    /// ソフトウェアでデコードしたとき (yuv420p) と同じ絵にするため、U・V を分けるだけの並べ直し (値は変わらない) をしてから変換する。
+    /// できなければ、そのまま返す。
+    /// </summary>
+    private static AVFrame* PlanarForBgra(AVFrame* f, ref SwsContext* repack, ref AVFrame* buffer)
+    {
+        if ((AVPixelFormat)f->format != AVPixelFormat.AV_PIX_FMT_NV12) return f;
+        int w = f->width, h = f->height;
+        if (buffer == null) buffer = ffmpeg.av_frame_alloc();
+        if (buffer == null) return f;
+        if (buffer->width != w || buffer->height != h || buffer->format != (int)AVPixelFormat.AV_PIX_FMT_YUV420P)
+        {
+            ffmpeg.av_frame_unref(buffer);
+            buffer->format = (int)AVPixelFormat.AV_PIX_FMT_YUV420P; buffer->width = w; buffer->height = h;
+            if (ffmpeg.av_frame_get_buffer(buffer, 0) < 0) { ffmpeg.av_frame_unref(buffer); return f; }
+        }
+        repack = ffmpeg.sws_getCachedContext(repack, w, h, AVPixelFormat.AV_PIX_FMT_NV12, w, h, AVPixelFormat.AV_PIX_FMT_YUV420P,
+            (int)SwsFlags.SWS_POINT, null, null, null);
+        if (repack == null) return f;
+        ffmpeg.sws_scale(repack, f->data, f->linesize, 0, h, buffer->data, buffer->linesize);
+        buffer->color_range = f->color_range;   // フルレンジかどうかは MatchRange が見る
+        return buffer;
     }
 
     private void ReleaseYuv(int index)
@@ -795,7 +826,7 @@ public sealed unsafe class VideoReader : IDisposable
         int i = SlotOf(frame);
         if (i >= 0 && _hw[i] != null && !MaterializeHardware(i)) return IntPtr.Zero;
         if (i < 0 || !_slotYuv[i]) return frame;
-        var f = _yuv[i];
+        var f = PlanarForBgra(_yuv[i], ref _repackLate, ref _planarLate);
         _swsLate = ffmpeg.sws_getCachedContext(_swsLate, f->width, f->height, (AVPixelFormat)f->format, f->width, f->height,
             AVPixelFormat.AV_PIX_FMT_BGRA, (int)SwsFlags.SWS_BILINEAR, null, null, null);
         if (_swsLate == null) return IntPtr.Zero;
@@ -817,6 +848,10 @@ public sealed unsafe class VideoReader : IDisposable
         if (_swsYuv != null) { ffmpeg.sws_freeContext(_swsYuv); _swsYuv = null; }
         if (_swsLate != null) { ffmpeg.sws_freeContext(_swsLate); _swsLate = null; }
         if (_swsMaterialize != null) { ffmpeg.sws_freeContext(_swsMaterialize); _swsMaterialize = null; }
+        if (_repack != null) { ffmpeg.sws_freeContext(_repack); _repack = null; }
+        if (_repackLate != null) { ffmpeg.sws_freeContext(_repackLate); _repackLate = null; }
+        if (_planar != null) { var f = _planar; ffmpeg.av_frame_free(&f); _planar = null; }
+        if (_planarLate != null) { var f = _planarLate; ffmpeg.av_frame_free(&f); _planarLate = null; }
         if (_swFrame != null) { var f = _swFrame; ffmpeg.av_frame_free(&f); _swFrame = null; }
         if (_pkt != null) { var p = _pkt; ffmpeg.av_packet_free(&p); _pkt = null; }
         if (_sws != null) { ffmpeg.sws_freeContext(_sws); _sws = null; }

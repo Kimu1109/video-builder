@@ -147,7 +147,9 @@ public class TextAnimationTypeTests
 
         // 線で描いてから塗る: 途中は輪郭だけ (塗った後より白いピクセルが少ない)
         var (q, _) = TextProject("■", 16);
-        int White(SKBitmap b) { int n = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) if (b.GetPixel(x, y).Red > 200) n++; return n; }
+        // 輪郭の線は細い (1.4 画素) ので、書体によって画素の境目にかかると、いちばん明るくても 200 に届かない (macOS の Lucida Grande で 192)。
+        // 半分より明るい画素を数える
+        int White(SKBitmap b) { int n = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) if (b.GetPixel(x, y).Red > 128) n++; return n; }
         using var outline = Render(q, 5);
         using var filled = Render(q, 30);
         int Lit(SKBitmap b) { int n = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) if (b.GetPixel(x, y).Red > 20) n++; return n; }
