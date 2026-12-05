@@ -35,4 +35,57 @@ public class AppSettingsTests
         s.RenderBackend = RenderBackend.Gpu;
         Assert.Equal("gpu", Saved(s).GetProperty("renderBackend").GetString());
     }
+
+    [Fact]
+    public void Settings_are_saved_through_a_temporary_file_and_read_back()
+    {
+        var dir = Directory.CreateTempSubdirectory("vb-settings-").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "sub", "settings.json");
+            new AppSettings { Snap = false, AutoSaveMinutes = 7 }.Save(path);
+            Assert.False(File.Exists(path + ".tmp"));
+            var loaded = AppSettings.Load(path);
+            Assert.False(loaded.Snap);
+            Assert.Equal(7, loaded.AutoSaveMinutes);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Failed_save_keeps_the_previous_settings_file()
+    {
+        var dir = Directory.CreateTempSubdirectory("vb-settings-").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            new AppSettings { AutoSaveMinutes = 7 }.Save(path);
+            var before = File.ReadAllText(path);
+            // 一時ファイルの場所にフォルダがあって書けない
+            Directory.CreateDirectory(path + ".tmp");
+            new AppSettings { AutoSaveMinutes = 9 }.Save(path);         // 例外は出さない
+            Assert.Equal(before, File.ReadAllText(path));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Broken_settings_file_is_kept_aside_and_defaults_are_used()
+    {
+        var dir = Directory.CreateTempSubdirectory("vb-settings-").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, "{ \"autoSaveMinutes\": 7, ");     // 途中で切れている
+            var loaded = AppSettings.Load(path);
+            Assert.Equal(new AppSettings().AutoSaveMinutes, loaded.AutoSaveMinutes);
+            Assert.False(File.Exists(path));
+            Assert.Equal("{ \"autoSaveMinutes\": 7, ", File.ReadAllText(path + ".broken"));   // 上書きされないよう取っておく
+
+            // ないときは既定値で、何も作らない
+            Assert.Equal(new AppSettings().AutoSaveMinutes, AppSettings.Load(Path.Combine(dir, "none.json")).AutoSaveMinutes);
+            Assert.False(File.Exists(Path.Combine(dir, "none.json.broken")));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }
