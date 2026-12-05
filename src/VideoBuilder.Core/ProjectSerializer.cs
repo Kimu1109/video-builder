@@ -65,14 +65,12 @@ public static class ProjectSerializer
     public static void Save(Project project, string path)
     {
         ProjectMedia.UpdateRelativePaths(project, path);
-        var tmp = path + ".tmp";
-        using (var fs = File.Create(tmp))
-        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        SafeFile.Write(path, fs =>
         {
+            using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: true);
             WriteEntry(zip, "project.json", ToJson(project));
             WriteEntry(zip, "meta.json", JsonSerializer.Serialize(new { app = "video-builder", formatVersion = project.FormatVersion, savedAt = DateTime.UtcNow }, Options));
-        }
-        File.Move(tmp, path, overwrite: true);
+        });
     }
 
     public static Project Load(string path)

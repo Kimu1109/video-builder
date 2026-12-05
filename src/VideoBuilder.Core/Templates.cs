@@ -236,10 +236,9 @@ public sealed class TemplatePackage
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(path));
         if (dir != null) Directory.CreateDirectory(dir);
-        var tmp = path + ".tmp";
-        using (var fs = File.Create(tmp))
-        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        SafeFile.Write(path, fs =>
         {
+            using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: true);
             WriteText(zip, "meta.json", JsonSerializer.Serialize(Meta, ProjectSerializer.Options));
             WriteText(zip, "content.json", JsonSerializer.Serialize(new Content { Scenes = Scenes }, ProjectSerializer.Options));
             if (Thumbnail != null)
@@ -259,8 +258,7 @@ public sealed class TemplatePackage
                 using var src = open();
                 src.CopyTo(dst);
             }
-        }
-        File.Move(tmp, path, overwrite: true);
+        });
     }
 
     public static TemplatePackage Load(string path)
@@ -531,11 +529,12 @@ public sealed class TemplatePackage
         if (!_assets.TryGetValue(name, out var open)) return dest;   // 同梱されていない (見つからない素材として扱う)
         if (File.Exists(dest)) return dest;
         Directory.CreateDirectory(dir);
-        var tmp = dest + ".tmp";
-        using (var src = open())
-        using (var dst = File.Create(tmp))
+        // 取り出し済みのものはそのまま使うので、途中までのファイルが残らないようにする
+        SafeFile.Write(dest, dst =>
+        {
+            using var src = open();
             src.CopyTo(dst);
-        File.Move(tmp, dest, overwrite: true);
+        });
         return dest;
     }
 

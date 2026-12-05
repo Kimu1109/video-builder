@@ -1906,3 +1906,7 @@ ffmpeg が失敗しました (終了コード {0}) = ffmpeg failed (exit code {0
 確認できませんでした: {0} = Could not check: {0}
 予期しないエラーが起きました。編集中の内容を {0} に保存しました (「自動保存から復元...」で開けます)。\n念のため、保存してからアプリを再起動してください。\n\n{1}\n記録: {2} = An unexpected error occurred. Your work was saved to {0} (open it with "Restore from autosave...").\nTo be safe, save your project and restart the app.\n\n{1}\nLog: {2}
 予期しないエラーが起きました。\n念のため、保存してからアプリを再起動してください。\n\n{0}\n記録: {1} = An unexpected error occurred.\nTo be safe, save your project and restart the app.\n\n{0}\nLog: {1}
+メモリを使いすぎるため中断しました ({0}MB まで) = Stopped because it used too much memory (up to {0} MB)
+メモリを使いすぎるため中断しました = Stopped because it used too much memory
+処理が長すぎるため中断しました (無限ループになっていませんか?) = Stopped because it took too long (is there an endless loop?)
+{0}string.rep: 結果が長すぎます ({1} 文字まで) = {0}string.rep: the result is too long (up to {1} characters)
