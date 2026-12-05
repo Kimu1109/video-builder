@@ -1015,7 +1015,9 @@ public sealed class ConverterWindow : Window
             return;
         }
         e.Cancel = true;
-        var answer = await MessageDialog.Show(this, "動画の変換", "変換中です。中止して閉じますか?", ("続ける", false), ("中止して閉じる", true));
+        string? answer;
+        try { answer = await MessageDialog.Show(this, "動画の変換", "変換中です。中止して閉じますか?", ("続ける", false), ("中止して閉じる", true)); }
+        catch (Exception ex) { CrashHandler.Log("変換中に閉じる確認", ex); return; }
         if (answer != "中止して閉じる") return;
         _cancel?.Cancel();
         _closeConfirmed = true;

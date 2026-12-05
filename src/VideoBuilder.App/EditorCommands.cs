@@ -552,6 +552,30 @@ public static class EditorCommands
         });
     }
 
+    private static long _lastRecoveryVersion = -1;
+    private static string? _lastRecoveryPath;
+
+    /// <summary>
+    /// 予期しないエラーが起きたとき (CrashHandler) に、今の状態を自動保存のフォルダへすぐに保存する。画面のスレッドで呼ぶ。
+    /// 自動保存の設定にかかわらず保存する。変更がなければ保存せずに null (同じ状態をもう保存していればそのパス) を返す。
+    /// 編集の途中 (ドラッグ中など) なら、その編集の前の状態を保存する。
+    /// </summary>
+    public static string? SaveRecoveryCopy()
+    {
+        if (!Session.IsDirty) return null;
+        long version = Session.History.Version;
+        if (version == _lastRecoveryVersion) return _lastRecoveryPath;
+        var snapshot = Session.SnapshotForRead();
+        var copy = new Project { FormatVersion = snapshot.FormatVersion, Settings = snapshot.Settings, Scenes = snapshot.Scenes, Grid = snapshot.Grid, Storyboard = snapshot.Storyboard };
+        string name = Session.FilePath != null ? Path.GetFileNameWithoutExtension(Session.FilePath) : "untitled";
+        Directory.CreateDirectory(AppPaths.AutoSaveDir);
+        var path = Path.Combine(AppPaths.AutoSaveDir, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}_recovered{ProjectSerializer.Extension}");
+        ProjectSerializer.Save(copy, path);
+        _lastRecoveryVersion = version;
+        _lastRecoveryPath = path;
+        return path;
+    }
+
     public static async Task OpenAutoSaveAsync()
     {
         if (Main == null || !await ConfirmDiscardAsync()) return;

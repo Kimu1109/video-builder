@@ -277,6 +277,17 @@ public sealed class SimpleWorkspace : IWorkspace
     /// </summary>
     public async void AddFiles(IReadOnlyList<string> files, int? index, double? musicAt = null)
     {
+        // async void なので、例外をここで受け止める (外に漏れると呼び出し元では捕まえられない)
+        try { await AddFilesAsync(files, index, musicAt); }
+        catch (Exception ex)
+        {
+            CrashHandler.Log("ファイルの追加", ex);
+            _ = EditorCommands.ShowErrorAsync("ファイルを追加できませんでした。\n" + ex.Message);
+        }
+    }
+
+    private async Task AddFilesAsync(IReadOnlyList<string> files, int? index, double? musicAt)
+    {
         if (files.Count == 0) return;
         if (!CanEdit) { _ = EditorCommands.ShowErrorAsync("このプロジェクトは詳細編集で変更されているため、シンプル編集では追加できません。"); return; }
         var adopt = await EditorCommands.AskAdoptVideoSettingsAsync(SimpleMedia.VideoToAdopt(_editor, files));

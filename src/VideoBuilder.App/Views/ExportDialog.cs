@@ -165,6 +165,20 @@ public sealed class ExportDialog : DialogBase
 
     private async void Start()
     {
+        try { await StartAsync(); }
+        catch (Exception ex)
+        {
+            // 出力を始める前 (プロジェクトの複製など) か、終わったあとの片付けで失敗した。ダイアログを操作できる状態に戻す
+            _cancel?.Dispose(); _cancel = null;
+            _status.SetValue(L.VerbatimProperty, false);
+            _status.Text = "出力に失敗しました: " + ex.Message;
+            _options.IsEnabled = true; _start.IsEnabled = true; _close.Content = "閉じる";
+            CrashHandler.Log("動画の出力", ex);
+        }
+    }
+
+    private async Task StartAsync()
+    {
         var session = Svc.Session;
         var path = (_path.Text ?? "").Trim();
         if (path.Length == 0) { _status.Text = "出力先を指定してください"; return; }

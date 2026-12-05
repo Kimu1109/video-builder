@@ -856,6 +856,17 @@ public sealed class TimelineCanvas : Control
     /// </summary>
     public async void DropFiles(IReadOnlyList<string> paths, Point? pos)
     {
+        // async void なので、例外をここで受け止める (外に漏れると呼び出し元では捕まえられない)
+        try { await DropFilesAsync(paths, pos); }
+        catch (Exception ex)
+        {
+            CrashHandler.Log("ファイルの追加", ex);
+            ErrorRaised?.Invoke("ファイルを追加できませんでした。\n" + ex.Message);
+        }
+    }
+
+    private async Task DropFilesAsync(IReadOnlyList<string> paths, Point? pos)
+    {
         var (layer, frame) = pos is { } p ? DropCell(p) : (0, _session.CurrentFrame);
         var adopt = await EditorCommands.AskAdoptVideoSettingsAsync(MediaImport.VideoToAdopt(paths));
         if (adopt == null) return;
