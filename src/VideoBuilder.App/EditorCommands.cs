@@ -530,9 +530,8 @@ public static class EditorCommands
         if (!Svc.Settings.AutoSave || !Session.IsDirty || Session.IsEditing || _autoSaving) return Task.CompletedTask;
         long version = Session.History.Version;
         if (version == _lastAutoSavedVersion) return Task.CompletedTask;
+        // 保存処理は渡したプロジェクトを書き換えないので、画面と共有している複製をそのまま渡せる
         var snapshot = Session.SnapshotForRead();
-        // 保存処理は素材の相対パス表を書き換えるので、中身 (シーンなど) だけを共有する別の入れ物を渡す
-        var copy = new Project { FormatVersion = snapshot.FormatVersion, Settings = snapshot.Settings, Scenes = snapshot.Scenes, Grid = snapshot.Grid, Storyboard = snapshot.Storyboard };
         string name = Session.FilePath != null ? Path.GetFileNameWithoutExtension(Session.FilePath) : "untitled";
         string dir = AppPaths.AutoSaveDir;
         _autoSaving = true;
@@ -541,7 +540,7 @@ public static class EditorCommands
             try
             {
                 Directory.CreateDirectory(dir);
-                ProjectSerializer.Save(copy, Path.Combine(dir, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}{ProjectSerializer.Extension}"));
+                ProjectSerializer.Save(snapshot, Path.Combine(dir, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}{ProjectSerializer.Extension}"));
                 _lastAutoSavedVersion = version;
                 // 10 世代だけ残す
                 foreach (var old in new DirectoryInfo(dir).GetFiles("*" + ProjectSerializer.Extension).OrderByDescending(f => f.LastWriteTimeUtc).Skip(10))
@@ -566,11 +565,10 @@ public static class EditorCommands
         long version = Session.History.Version;
         if (version == _lastRecoveryVersion) return _lastRecoveryPath;
         var snapshot = Session.SnapshotForRead();
-        var copy = new Project { FormatVersion = snapshot.FormatVersion, Settings = snapshot.Settings, Scenes = snapshot.Scenes, Grid = snapshot.Grid, Storyboard = snapshot.Storyboard };
         string name = Session.FilePath != null ? Path.GetFileNameWithoutExtension(Session.FilePath) : "untitled";
         Directory.CreateDirectory(AppPaths.AutoSaveDir);
         var path = Path.Combine(AppPaths.AutoSaveDir, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}_recovered{ProjectSerializer.Extension}");
-        ProjectSerializer.Save(copy, path);
+        ProjectSerializer.Save(snapshot, path);
         _lastRecoveryVersion = version;
         _lastRecoveryPath = path;
         return path;

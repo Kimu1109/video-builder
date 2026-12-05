@@ -32,8 +32,7 @@ public static class VectorFiles
         {
             try
             {
-                using var r = new StreamReader(manifestEntry.Open());
-                id = JsonNode.Parse(r.ReadToEnd())?["animations"]?[0]?["id"]?.GetValue<string>();
+                id = JsonNode.Parse(ZipLimits.ReadText(manifestEntry, ZipLimits.Meta))?["animations"]?[0]?["id"]?.GetValue<string>();
             }
             catch (JsonException) { }
             catch (InvalidOperationException) { }
@@ -42,8 +41,7 @@ public static class VectorFiles
             ?? zip.Entries.FirstOrDefault(e => (e.FullName.StartsWith("animations/", StringComparison.Ordinal) || e.FullName.StartsWith("a/", StringComparison.Ordinal))
                                                && e.FullName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException("dotLottie の中にアニメーションがありません");
-        string json;
-        using (var r = new StreamReader(entry.Open())) json = r.ReadToEnd();
+        string json = ZipLimits.ReadText(entry, ZipLimits.Json);
         return EmbedImages(json, zip);
     }
 
@@ -54,20 +52,21 @@ public static class VectorFiles
         catch (JsonException) { return json; }
         if (root?["assets"] is not JsonArray assets) return json;
         bool changed = false;
+        long total = 0;
         foreach (var asset in assets.OfType<JsonObject>())
         {
             if (asset["p"] is not JsonValue pv || !pv.TryGetValue<string>(out var file) || file.StartsWith("data:", StringComparison.Ordinal)) continue;
             var name = Path.GetFileName(file);
             var img = zip.GetEntry("images/" + name) ?? zip.GetEntry("i/" + name);
             if (img == null) continue;
-            using var s = img.Open();
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
+            var bytes = ZipLimits.ReadBytes(img, ZipLimits.Image);
+            total += bytes.Length;
+            if (total > ZipLimits.ImagesTotal) throw new InvalidDataException($"dotLottie の画像が大きすぎます (合計 {ZipLimits.ImagesTotal / (1024 * 1024)}MB まで)");
             string mime = Path.GetExtension(name).ToLowerInvariant() switch
             {
                 ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp", ".gif" => "image/gif", _ => "image/png",
             };
-            asset["p"] = $"data:{mime};base64,{Convert.ToBase64String(ms.ToArray())}";
+            asset["p"] = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
             asset["u"] = "";
             asset["e"] = 1;
             changed = true;

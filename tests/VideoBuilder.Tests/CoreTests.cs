@@ -403,6 +403,25 @@ public class ProjectMediaTests : IDisposable
     }
 
     [Fact]
+    public void Saving_does_not_change_the_project()
+    {
+        var img = Touch("work/media/a.png");
+        var p = WithImages(img);
+        ProjectSerializer.Save(p, Path.Combine(_dir, "work", "p.vbproj"));
+        Assert.Empty(p.MediaPaths);                                       // 相対パスの表は、保存したファイルにだけ入る
+        var q = ProjectSerializer.Load(Path.Combine(_dir, "work", "p.vbproj"));
+        Assert.Equal(Path.Combine("media", "a.png"), q.MediaPaths[img]);
+
+        // 保存に失敗しても (フォルダがない)、プロジェクトはそのまま
+        Assert.ThrowsAny<IOException>(() => ProjectSerializer.Save(q, Path.Combine(_dir, "nowhere", "sub", "p.vbproj")));
+        Assert.Equal(Path.Combine("media", "a.png"), q.MediaPaths[img]);
+        // 別の場所に保存しても、読み込んだときの表は変わらない
+        ProjectSerializer.Save(q, Path.Combine(_dir, "p2.vbproj"));
+        Assert.Equal(Path.Combine("media", "a.png"), q.MediaPaths[img]);
+        Assert.Equal(Path.Combine("work", "media", "a.png"), ProjectSerializer.Load(Path.Combine(_dir, "p2.vbproj")).MediaPaths[img]);
+    }
+
+    [Fact]
     public void Collect_copies_media_and_keeps_same_named_files_apart()
     {
         var a1 = Touch("one/a.png", "first");
@@ -666,5 +685,79 @@ public class SafeFileTests : IDisposable
         ProjectSerializer.Save(p, path);
         Assert.Equal(2, ProjectSerializer.Load(path).Root.Objects.Count);
         Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+    }
+}
+
+public class ZipLimitsTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vb-ziplimits-{Guid.NewGuid():N}");
+
+    public ZipLimitsTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch { }
+    }
+
+    /// <summary>name に、size バイトの空白 (よく縮む) を入れた ZIP を作る。</summary>
+    private string Zip(string file, string name, long size)
+    {
+        var path = Path.Combine(_dir, file);
+        using var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create);
+        using var s = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.Fastest).Open();
+        var chunk = new byte[1 << 20];
+        Array.Fill(chunk, (byte)' ');
+        for (long done = 0; done < size; done += chunk.Length) s.Write(chunk, 0, (int)Math.Min(chunk.Length, size - done));
+        return path;
+    }
+
+    [Fact]
+    public void Project_that_expands_too_much_is_refused_without_reading_it()
+    {
+        var path = Zip("bomb.vbproj", "project.json", ZipLimits.Json + 1);
+        Assert.True(new FileInfo(path).Length < 4 * 1024 * 1024);          // ファイルは小さい
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var ex = Assert.Throws<InvalidDataException>(() => ProjectSerializer.Load(path));
+        Assert.Contains("project.json", ex.Message);
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 64 * 1024 * 1024, "展開してから断った");
+    }
+
+    [Fact]
+    public void Template_with_a_huge_meta_is_listed_as_unreadable()
+    {
+        var path = Zip("bomb" + TemplatePackage.Extension, "meta.json", ZipLimits.Meta + 1);
+        Assert.Null(TemplatePackage.ReadMeta(path));
+        Assert.Throws<InvalidDataException>(() => TemplatePackage.Load(path));
+    }
+
+    [Fact]
+    public void Size_written_in_the_zip_is_not_trusted()
+    {
+        // 項目に書かれた展開後の大きさ (ローカルヘッダーと中央ディレクトリ) を 10 バイトに書き換える。中身は 1MB
+        var path = Zip("lie.zip", "a.json", 1 << 20);
+        var bytes = File.ReadAllBytes(path);
+        for (int i = 0; i + 4 <= bytes.Length; i++)
+        {
+            uint sig = BitConverter.ToUInt32(bytes, i);
+            int at = sig == 0x04034b50 ? i + 22 : sig == 0x02014b50 ? i + 24 : -1;   // ローカルヘッダー / 中央ディレクトリ
+            if (at >= 0) BitConverter.GetBytes(10u).CopyTo(bytes, at);
+        }
+        File.WriteAllBytes(path, bytes);
+
+        using var zip = System.IO.Compression.ZipFile.OpenRead(path);
+        var entry = zip.GetEntry("a.json")!;
+        Assert.Equal(10, entry.Length);
+        // 上限を超えて展開されることはない (例外になるか、書かれた大きさで止まる)
+        try { Assert.True(ZipLimits.ReadText(entry, 1000).Length <= 1000); }
+        catch (InvalidDataException) { }
+    }
+
+    [Fact]
+    public void Small_entries_are_read_as_before()
+    {
+        var path = Zip("ok.zip", "a.json", 3000);
+        using var zip = System.IO.Compression.ZipFile.OpenRead(path);
+        Assert.Equal(3000, ZipLimits.ReadText(zip.GetEntry("a.json")!, 3000).Length);
+        Assert.Throws<InvalidDataException>(() => ZipLimits.ReadBytes(zip.GetEntry("a.json")!, 2999));
     }
 }

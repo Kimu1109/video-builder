@@ -1910,3 +1910,5 @@ ffmpeg が失敗しました (終了コード {0}) = ffmpeg failed (exit code {0
 メモリを使いすぎるため中断しました = Stopped because it used too much memory
 処理が長すぎるため中断しました (無限ループになっていませんか?) = Stopped because it took too long (is there an endless loop?)
 {0}string.rep: 結果が長すぎます ({1} 文字まで) = {0}string.rep: the result is too long (up to {1} characters)
+ZIP の中の {0} が大きすぎます ({1}MB まで) = {0} in the ZIP file is too large (up to {1} MB)
+dotLottie の画像が大きすぎます (合計 {0}MB まで) = The images in the dotLottie file are too large (up to {0} MB in total)

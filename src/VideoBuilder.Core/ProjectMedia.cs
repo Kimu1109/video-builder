@@ -76,10 +76,10 @@ public static class ProjectMedia
     }
 
     /// <summary>保存先から見た相対パスを記録する。</summary>
-    public static void UpdateRelativePaths(Project project, string projectPath)
+    public static Dictionary<string, string> RelativePaths(Project project, string projectPath)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(projectPath)) ?? ".";
-        project.MediaPaths = UsedFiles(project).Where(Path.IsPathRooted).ToDictionary(f => f, f => Path.GetRelativePath(dir, f));
+        return UsedFiles(project).Where(Path.IsPathRooted).ToDictionary(f => f, f => Path.GetRelativePath(dir, f));
     }
 
     /// <summary>絶対パスにファイルがなく、相対パスの位置にあるなら (フォルダごと移動した場合)、そちらに付け替える。</summary>
