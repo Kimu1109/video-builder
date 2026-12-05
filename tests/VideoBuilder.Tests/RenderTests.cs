@@ -629,6 +629,45 @@ public class ScriptAndPluginTests
         Assert.Null(ScriptEffect.ErrorOf(o.Id));                         // 直せばエラーは消える
     }
 
+    [Theory]
+    // 連結で 2 倍ずつ伸ばす (命令数は少ないまま、何 GB も確保しようとする)
+    [InlineData("local s = 'x'\nfor i = 1, 40 do s = s .. s end\nobj.ox = 100")]
+    // グローバル変数に残る (実行が終わっても、Lua の状態と一緒に手放されない)
+    [InlineData("big = string.rep('x', 1000)\nfor i = 1, 40 do big = big .. big end")]
+    // 長い文字列をたくさん持つ
+    [InlineData("local t = {}\nfor i = 1, 1000 do t[i] = string.rep(tostring(i), 1000000) end")]
+    public void Lua_script_that_uses_too_much_memory_is_stopped(string code)
+    {
+        var (p, o, fx) = WithScript(code);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal(new SKColor(255, 0, 0), Pixel(p, 0, 160, 120));    // スクリプトなしと同じ絵になる
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Contains("メモリ", ScriptEffect.ErrorOf(o.Id));
+        Assert.True(allocated < 1536L * 1024 * 1024, $"止まるまでに {allocated / 1048576} MB 確保した");
+
+        // 止めたスクリプトは、次のフレームでは実行しない (エラーだけを出す)
+        before = GC.GetAllocatedBytesForCurrentThread();
+        Pixel(p, 1, 160, 120);
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < ScriptEffect.MemoryLimit, "止めたスクリプトをもう一度実行した");
+        Assert.Contains("メモリ", ScriptEffect.ErrorOf(o.Id));
+
+        fx.Values["code"] = "obj.ox = 0";
+        Pixel(p, 0, 160, 120);
+        Assert.Null(ScriptEffect.ErrorOf(o.Id));                         // 直せばエラーは消える
+    }
+
+    [Fact]
+    public void Lua_string_rep_works_but_cannot_make_a_huge_string()
+    {
+        var (p, o, fx) = WithScript("obj.ox = #string.rep('ab', 3, ',') * 10 + #('ab'):rep(0) + #string.rep(7, 1)");
+        Assert.Equal(new SKColor(255, 0, 0), Pixel(p, 0, 250, 120));    // "ab,ab,ab" (8 文字) + "" + "7" → 右へ 90
+        Assert.Null(ScriptEffect.ErrorOf(o.Id));
+
+        fx.Values["code"] = "local s = string.rep('x', 1e9)\nobj.ox = 100";
+        Assert.Equal(new SKColor(255, 0, 0), Pixel(p, 0, 160, 120));
+        Assert.Contains("string.rep", ScriptEffect.ErrorOf(o.Id));
+    }
+
     [Fact]
     public void Lua_sandbox_has_no_file_or_os_access()
     {

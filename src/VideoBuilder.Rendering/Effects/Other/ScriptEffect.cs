@@ -15,6 +15,21 @@ public sealed class ScriptEffect : IVideoEffect
     /// <summary>1 回の実行で許す命令数。無限ループで描画が止まらないようにする。</summary>
     private const int InstructionLimit = 2_000_000;
 
+    /// <summary>
+    /// 1 回の実行で確保してよいメモリ (このスレッドで確保した量の合計)。命令数の上限まで動かしても、
+    /// 普通のスクリプトは 100MB に届かない (数値の計算でも MoonSharp が少しずつ確保する)。
+    /// </summary>
+    internal const long MemoryLimit = 256L * 1024 * 1024;
+
+    /// <summary>
+    /// メモリの使用量を確かめる間隔 (命令数)。文字列の連結 (s = s .. s) は 1 回で 2 倍になるので、
+    /// 間隔を短くしないと、確かめる前に何 GB も確保されてしまう。短くしても、遅くなるのは 2〜3 割ほど。
+    /// </summary>
+    private const int CheckInterval = 8;
+
+    /// <summary>string.rep で作れる文字列の長さ。1 回の呼び出しで巨大な文字列を作れないようにする。</summary>
+    internal const int MaxRepLength = 16 * 1024 * 1024;
+
     private sealed class Compiled
     {
         public Script Script = null!;
@@ -42,6 +57,7 @@ public sealed class ScriptEffect : IVideoEffect
         {
             if (_cache.Count > 64) _cache.Clear();
             c = new Compiled { Script = new Script(CoreModules.Preset_HardSandbox) };
+            c.Script.Globals.Get("string").Table["rep"] = DynValue.NewCallback(Rep, "rep");
             c.Obj = new Table(c.Script);
             c.Script.Globals["obj"] = c.Obj;
             try { c.Function = c.Script.LoadString(code, null, "script"); }
@@ -85,12 +101,25 @@ public sealed class ScriptEffect : IVideoEffect
         try
         {
             var co = c.Script.CreateCoroutine(c.Function);
-            co.Coroutine.AutoYieldCounter = InstructionLimit;
-            co.Coroutine.Resume();
-            if (co.Coroutine.State == CoroutineState.ForceSuspended)
+            co.Coroutine.AutoYieldCounter = CheckInterval;
+            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            int executed = 0;
+            while (true)
             {
-                Errors[o.Id] = "処理が長すぎるため中断しました (無限ループになっていませんか?)";
-                return s;
+                co.Coroutine.Resume();
+                if (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore > MemoryLimit)
+                {
+                    Disable(c, $"メモリを使いすぎるため中断しました ({MemoryLimit / (1024 * 1024)}MB まで)");
+                    Errors[o.Id] = c.Error!;
+                    return s;
+                }
+                if (co.Coroutine.State != CoroutineState.ForceSuspended) break;
+                executed += CheckInterval;
+                if (executed >= InstructionLimit)
+                {
+                    Errors[o.Id] = "処理が長すぎるため中断しました (無限ループになっていませんか?)";
+                    return s;
+                }
             }
             float F(string key, float fallback)
             {
@@ -106,7 +135,40 @@ public sealed class ScriptEffect : IVideoEffect
             Errors.TryRemove(o.Id, out _);
         }
         catch (InterpreterException ex) { Errors[o.Id] = ex.DecoratedMessage ?? ex.Message; }
+        catch (OutOfMemoryException)
+        {
+            // 作ろうとした文字列が長すぎた (.NET の上限を超えた) など
+            Disable(c, "メモリを使いすぎるため中断しました");
+            Errors[o.Id] = c.Error!;
+        }
         catch (Exception ex) { Errors[o.Id] = ex.Message; }
         return s;
+    }
+
+    /// <summary>
+    /// メモリを使いすぎたスクリプトを、もう実行しないようにする。グローバル変数に残った大きな値を手放すため、
+    /// Lua の状態ごと捨てる。コンパイル結果の置き場所には残すので、毎フレーム実行し直すことはない (コードを直せば作り直す)。
+    /// </summary>
+    private static void Disable(Compiled c, string error)
+    {
+        c.Function = null;
+        c.Error = error;
+        c.Script = null!;
+        c.Obj = null!;
+    }
+
+    /// <summary>string.rep (s, n [, sep])。結果が <see cref="MaxRepLength"/> 文字を超えるときはエラーにする。</summary>
+    private static DynValue Rep(ScriptExecutionContext ctx, CallbackArguments args)
+    {
+        string text = args.AsStringUsingMeta(ctx, 0, "rep");
+        double n = args.AsType(1, "rep", DataType.Number, false).Number;
+        string sep = args.Count > 2 && !args[2].IsNil() ? args.AsStringUsingMeta(ctx, 2, "rep") : "";
+        if (double.IsNaN(n) || n < 1) return DynValue.NewString("");
+        double length = text.Length * Math.Floor(n) + sep.Length * (Math.Floor(n) - 1);
+        if (length > MaxRepLength)
+            throw new ScriptRuntimeException($"string.rep: 結果が長すぎます ({MaxRepLength} 文字まで)");
+        int count = (int)n;
+        if (sep.Length == 0) return DynValue.NewString(count == 1 ? text : string.Concat(Enumerable.Repeat(text, count)));
+        return DynValue.NewString(string.Join(sep, Enumerable.Repeat(text, count)));
     }
 }
