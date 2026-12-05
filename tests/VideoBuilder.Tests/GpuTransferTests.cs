@@ -110,11 +110,11 @@ public class GpuTransferTests
             {
                 var path = Path.Combine(dir, useGpu ? "gpu.mp4" : "cpu.mp4");
                 // 出力は別スレッドで自分用の GPU コンテキストを作る
-                Task.Run(() => Exporter.Run(new ExportRequest
+                TestThreads.RunOnOtherThread(() => Exporter.Run(new ExportRequest
                 {
                     Project = p, SceneId = "root", StartFrame = 0, EndFrame = 4, UseGpu = useGpu,
                     Settings = new ExportSettings { Path = path, AudioCodec = "", Crf = 10 },
-                }, null, CancellationToken.None)).Wait();
+                }, null, CancellationToken.None));
                 return path;
             }
             using var cpuReader = new VideoReader(Export(false));
@@ -131,11 +131,11 @@ public class GpuTransferTests
 
             // 連番 PNG も RGBA のビットマップから書ける
             var seq = Path.Combine(dir, "seq.png");
-            Task.Run(() => Exporter.Run(new ExportRequest
+            TestThreads.RunOnOtherThread(() => Exporter.Run(new ExportRequest
             {
                 Project = p, SceneId = "root", StartFrame = 0, EndFrame = 0, UseGpu = true, ImageSequence = true,
                 Settings = new ExportSettings { Path = seq },
-            }, null, CancellationToken.None)).Wait();
+            }, null, CancellationToken.None));
             using var png = SKBitmap.Decode(Path.Combine(dir, "seq_00000.png"));
             var red = png.GetPixel(x, y);
             Assert.True(red.Red > 150 && red.Blue < 100, "PNG の赤が赤でない: " + red);
@@ -604,11 +604,11 @@ public class GpuTransferTests
             ExportStats Export(string name, bool useGpu)
             {
                 var stats = new ExportStats();
-                Task.Run(() => Exporter.Run(new ExportRequest
+                TestThreads.RunOnOtherThread(() => Exporter.Run(new ExportRequest
                 {
                     Project = p, SceneId = "root", StartFrame = 0, EndFrame = Frames - 1, UseGpu = useGpu, Stats = stats,
                     Settings = new ExportSettings { Path = Path.Combine(dir, name), Crf = 10 },
-                }, null, CancellationToken.None)).Wait();
+                }, null, CancellationToken.None));
                 return stats;
             }
             Export("cpu.mp4", false);
@@ -694,11 +694,11 @@ public class GpuTransferTests
             ExportStats Export(string name, bool useGpu)
             {
                 var stats = new ExportStats();
-                Task.Run(() => Exporter.Run(new ExportRequest
+                TestThreads.RunOnOtherThread(() => Exporter.Run(new ExportRequest
                 {
                     Project = p, SceneId = "root", StartFrame = 0, EndFrame = Frames - 1, UseGpu = useGpu, Stats = stats,
                     Settings = new ExportSettings { Path = Path.Combine(dir, name), VideoCodec = codec, Crf = 10, AudioCodec = "" },
-                }, null, CancellationToken.None)).Wait();
+                }, null, CancellationToken.None));
                 return stats;
             }
             try { Export("cpu.mp4", false); }
@@ -780,13 +780,13 @@ public class GpuTransferTests
             var p = VideoProject(video, 1920, 1080, 30);
             Shape(p, 1, "#F2A900", 1, 300, -400, -100);
             var stats = new ExportStats();
-            Task.Run(() => Exporter.Run(new ExportRequest
+            TestThreads.RunOnOtherThread(() => Exporter.Run(new ExportRequest
             {
                 Project = p, SceneId = "root", StartFrame = 0, EndFrame = 29, UseGpu = true, Stats = stats,
                 // VB_BENCH_CODEC でエンコーダを変えられる (h264_vaapi など)
                 Settings = new ExportSettings { Path = Path.Combine(dir, "out.mp4"), AudioCodec = "", Preset = "ultrafast",
                     VideoCodec = Environment.GetEnvironmentVariable("VB_BENCH_CODEC") is { Length: > 0 } c ? c : "libx264" },
-            }, null, CancellationToken.None)).Wait();
+            }, null, CancellationToken.None));
             double Ms(TimeSpan t) => t.TotalMilliseconds / stats.Frames;
             Console.WriteLine($"BENCH gpu-export 1080p fps={stats.FramesPerSecond:0.0} render={Ms(stats.Render):0.0}ms convert={Ms(stats.Convert):0.0}ms " +
                 $"encode={Ms(stats.Encode):0.0}ms wait={Ms(stats.WaitForEncoder):0.0}ms async={stats.AsyncReadbackFrames} gpuYuv={stats.GpuYuvFrames} direct={stats.VaapiDirectFrames} cudaDirect={stats.CudaDirectFrames} cudaError={stats.CudaDirectError} codec={Environment.GetEnvironmentVariable("VB_BENCH_CODEC")} " +

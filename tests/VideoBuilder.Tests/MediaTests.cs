@@ -448,7 +448,7 @@ public class HardwareDecodingTests : IDisposable
     /// 以前は共有のデバイスを参照を増やさずに返していたので、その間に手放されると解放済みのものを使って落ちた。
     /// </summary>
     [Fact]
-    public void Devices_can_be_reset_while_another_thread_opens_videos()
+    public async Task Devices_can_be_reset_while_another_thread_opens_videos()
     {
         if (!_ready) return;
         HardwareDecoding.Mode = HardwareDecodeMode.Auto;
@@ -464,7 +464,7 @@ public class HardwareDecodingTests : IDisposable
             }
         })).ToArray();
         while (!stop.IsCancellationRequested) { HardwareDecoding.ResetDevices(); Thread.Sleep(1); }
-        Task.WaitAll(readers);
+        await Task.WhenAll(readers);
         Assert.True(opened > 0);
     }
 

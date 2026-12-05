@@ -12,7 +12,7 @@ public class SetupBenchmarkTests
     {
         var steps = new List<(string Step, string? Name, double Fraction)>();
         var progress = new SyncProgress<(string, string?, double)>(steps.Add);
-        var r = SetupBenchmark.Run(new SetupBenchmark.Options { RenderFrames = 3, DecodeFrames = 3, ExportFrames = 4 }, progress);
+        var r = SetupBenchmark.Run(new SetupBenchmark.Options { RenderFrames = 3, DecodeFrames = 3, ExportFrames = 4 }, progress, TestContext.Current.CancellationToken);
         Console.WriteLine($"BENCH setup elapsed={r.Elapsed.TotalSeconds:0.0}s " + string.Join(" ", r.Render.Select(t => $"{t.Renderer}={t.WithReadbackMs:0.0}/{t.RenderOnlyMs:0.0}{t.Error}")));
 
         var cpu = Assert.Single(r.Render, t => t.IsCpu);

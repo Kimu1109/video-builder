@@ -115,7 +115,7 @@ public static unsafe class PixelBlend
                 lc.Clear(SKColors.Transparent);
                 lc.Translate(-region.Left, -region.Top);
                 var m = c.TotalMatrix;
-                lc.Concat(ref m);
+                lc.Concat(in m);
                 Register(lc, buffer, rowBytes, region.Width, region.Height);
                 return new Layer(lc, () =>
                 {
@@ -207,7 +207,7 @@ public static unsafe class PixelBlend
                 lc.Clear(SKColors.Transparent);
                 lc.Translate(-region.Left, -region.Top);
                 var m = canvas.TotalMatrix;
-                lc.Concat(ref m);
+                lc.Concat(in m);
                 draw(lc);
                 lc.Flush();
             }

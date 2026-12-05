@@ -525,11 +525,11 @@ public class GpuRenderTests
         try
         {
             // 出力は別スレッドで自分用の GPU コンテキストを作る
-            Task.Run(() => Exporter.Run(new ExportRequest
+            TestThreads.RunOnOtherThread(() => Exporter.Run(new ExportRequest
             {
                 Project = p, SceneId = "root", StartFrame = 0, EndFrame = 9, UseGpu = true,
                 Settings = new ExportSettings { Path = path, AudioCodec = "" },
-            }, null, CancellationToken.None)).Wait();
+            }, null, CancellationToken.None));
             var info = MediaInfo.Probe(path)!;
             Assert.True(info.HasVideo);
             using var r = new VideoReader(path);

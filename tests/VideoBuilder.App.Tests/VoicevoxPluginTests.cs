@@ -204,14 +204,14 @@ public class VoicevoxPluginTests
     {
         using var engine = new FakeEngine();
         var client = new VoicevoxClient(engine.Url);
-        Assert.Equal("0.21.1", await client.GetVersionAsync(default));
+        Assert.Equal("0.21.1", await client.GetVersionAsync(TestContext.Current.CancellationToken));
 
         // 歌う用のスタイル (sing・singing_teacher・frame_decode) は除く。streaming_talk (エンジン 0.26 から) はしゃべる用なので残す
-        var styles = await client.GetStylesAsync(default);
+        var styles = await client.GetStylesAsync(TestContext.Current.CancellationToken);
         Assert.Equal(new[] { 2, 3, 1, 22 }, styles.Select(s => s.Id));
         Assert.Equal("ずんだもん (あまあま)", styles[2].Label);
 
-        var synthesis = await client.SynthesizeAsync("こんにちは & さようなら", 1, new VoiceParams { Speed = 1.3 }, default);
+        var synthesis = await client.SynthesizeAsync("こんにちは & さようなら", 1, new VoiceParams { Speed = 1.3 }, TestContext.Current.CancellationToken);
         Assert.True(WavInfo.TryGetDuration(synthesis.Wav, out var sec));
         Assert.Equal(1.3, JsonNode.Parse(synthesis.Query)!["speedScale"]!.GetValue<double>(), 3);   // 合成に使った audio_query も返る
         Assert.Equal(1.25, sec, 3);
@@ -224,9 +224,9 @@ public class VoicevoxPluginTests
         Assert.Equal(1.3, JsonNode.Parse(synth.Body)!["speedScale"]!.GetValue<double>(), 3);
 
         // つながらない・エラーが返る
-        var down = await Assert.ThrowsAsync<VoicevoxException>(() => new VoicevoxClient(ClosedPortUrl()).GetVersionAsync(default));
+        var down = await Assert.ThrowsAsync<VoicevoxException>(() => new VoicevoxClient(ClosedPortUrl()).GetVersionAsync(TestContext.Current.CancellationToken));
         Assert.Contains("つながりません", down.Message);
-        var bad = await Assert.ThrowsAsync<VoicevoxException>(() => new VoicevoxClient(engine.Url + "nothing/").GetVersionAsync(default));
+        var bad = await Assert.ThrowsAsync<VoicevoxException>(() => new VoicevoxClient(engine.Url + "nothing/").GetVersionAsync(TestContext.Current.CancellationToken));
         Assert.Contains("422", bad.Message);
     }
 

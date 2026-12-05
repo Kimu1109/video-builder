@@ -556,7 +556,7 @@ public sealed class RenderEngine : IDisposable
         float alpha = place.Alpha, scale = place.Scale;
         int blend = place.Blend;
         canvas.Save();
-        canvas.Concat(ref h);
+        canvas.Concat(in h);
         if (quads != null)
         {
             // デバイス座標 → プロジェクト座標 (プレビューの縮小率を打ち消す)
@@ -727,7 +727,7 @@ public sealed class RenderEngine : IDisposable
             using var band = SKSurface.Create(new SKImageInfo(W, yb - ya, SKColorType.Bgra8888, SKAlphaType.Premul), pixels + ya * rowBytes, rowBytes);
             var c = band.Canvas;
             c.Translate(0, -ya);
-            c.Concat(ref total);
+            c.Concat(in total);
             c.DrawImage(image, left, top, paint);
             c.Flush();
         });

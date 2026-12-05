@@ -100,7 +100,7 @@ public static partial class Effects
                 var lc = layerSurface.Canvas;
                 lc.Clear(SKColors.Transparent);
                 lc.Translate(-region.Left, -region.Top);
-                lc.Concat(ref m);
+                lc.Concat(in m);
                 using var copy = paint.Clone();
                 copy.BlendMode = SKBlendMode.SrcOver;
                 lc.DrawImage(sprite.Image, -sprite.Cx, -sprite.Cy, copy);
