@@ -62,6 +62,7 @@ jobs:
         run: xvfb-run -a dotnet test --no-build --collect:"XPlat Code Coverage" --results-directory coverage
         env:
           VB_REQUIRE_FFMPEG: "1"
+          VB_COVERAGE: "1"   # 時間を比べるテストを飛ばす (計測で遅くなるので)
       - name: Summarize coverage
         if: ${{ matrix.runner == 'ubuntu-24.04' && github.event_name != 'pull_request' }}
         run: |
