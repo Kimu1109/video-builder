@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Platform.Storage;
 using VideoBuilder.App.Services;
 using VideoBuilder.Core;
@@ -410,8 +411,31 @@ public sealed class StoryboardStrip : Control
     private static readonly IBrush MusicBrush = new SolidColorBrush(Color.Parse("#A5503A"));
     private static readonly IBrush Shade = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0));
 
-    private FormattedText Text(string s, double size, IBrush brush, bool verbatim = true) =>
-        new(verbatim ? L.StripNames(s) : L.Display(s), CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(FontFamily.Default), size, brush);
+    // 文字の組版の結果を使い回す。以前は描くたびに FormattedText を作っていた (Avalonia 12 の FormattedText は、
+    // 描くたびに組版し直す)。TextLayout は組版の結果を持つので、同じ文字なら描くだけで済む (設計書 22.85)。
+    // 色はブラシの実体ではなく色で見分ける (描くたびに new SolidColorBrush するところがあるため)
+    private readonly Dictionary<(string Text, double Size, object Brush), TextLayout> _texts = new();
+    private static readonly Typeface DefaultTypeface = new(FontFamily.Default);
+
+    /// <summary>文字を組版した回数 (テスト用)。</summary>
+    internal long TextLayoutsMade { get; private set; }
+
+    private TextLayout Text(string s, double size, IBrush brush, bool verbatim = true)
+    {
+        string text = verbatim ? L.StripNames(s) : L.Display(s);
+        object brushKey = brush is ISolidColorBrush solid ? (solid.Color, solid.Opacity) : brush;
+        var key = (text, size, brushKey);
+        if (_texts.TryGetValue(key, out var layout)) return layout;
+        if (_texts.Count > 400)
+        {
+            foreach (var old in _texts.Values) old.Dispose();
+            _texts.Clear();
+        }
+        layout = new TextLayout(text, DefaultTypeface, size, brush);
+        TextLayoutsMade++;
+        _texts[key] = layout;
+        return layout;
+    }
 
     public override void Render(DrawingContext ctx)
     {
@@ -430,7 +454,7 @@ public sealed class StoryboardStrip : Control
         if (layout.Clips.Count == 0)
         {
             var hint = Text("ここに動画や写真をドラッグするか、「ビデオと写真」を押して追加します", 13, secondary, verbatim: false);
-            ctx.DrawText(hint, new Point(Math.Max(Pad, (bounds.Width - hint.Width) / 2), ClipTop + (ClipHeight - hint.Height) / 2));
+            hint.Draw(ctx, new Point(Math.Max(Pad, (bounds.Width - hint.Width) / 2), ClipTop + (ClipHeight - hint.Height) / 2));
         }
 
         string? selected = _editor.SelectedId;
@@ -439,7 +463,7 @@ public sealed class StoryboardStrip : Control
         if (layout.Music.Count == 0)
         {
             var hint = Text("♪ 音楽はここに表示されます", 11, secondary, verbatim: false);
-            ctx.DrawText(hint, new Point(Pad + 4, MusicTop + (MusicHeight - hint.Height) / 2));
+            hint.Draw(ctx, new Point(Pad + 4, MusicTop + (MusicHeight - hint.Height) / 2));
         }
         foreach (var m in layout.Music) DrawMusic(ctx, m, m.Music.Id == selected);
 
@@ -487,7 +511,7 @@ public sealed class StoryboardStrip : Control
             if (x < 0) continue;
             ctx.DrawLine(border, new Point(Math.Round(x) + 0.5, RulerHeight - 6), new Point(Math.Round(x) + 0.5, RulerHeight));
             int total = (int)Math.Round(t);
-            ctx.DrawText(Text($"{total / 60}:{total % 60:00}", 10, secondary), new Point(x + 3, 4));
+            Text($"{total / 60}:{total % 60:00}", 10, secondary).Draw(ctx, new Point(x + 3, 4));
         }
     }
 
@@ -512,7 +536,7 @@ public sealed class StoryboardStrip : Control
             ctx.FillRectangle(new SolidColorBrush(bg), area);
             var fgColor = Color.TryParse(clip.TextColor, out var f) ? f : Colors.White;
             var t = Text(clip.Text.Split('\n')[0], 13, new SolidColorBrush(fgColor));
-            ctx.DrawText(t, new Point(area.X + Math.Max(4, (area.Width - t.Width) / 2), area.Y + (area.Height - t.Height) / 2));
+            t.Draw(ctx, new Point(area.X + Math.Max(4, (area.Width - t.Width) / 2), area.Y + (area.Height - t.Height) / 2));
         }
         else if (Svc.Settings.ShowThumbnails)
         {
@@ -536,9 +560,9 @@ public sealed class StoryboardStrip : Control
         var white = Brushes.White;
         double visibleRight = Math.Min(inner.Right, FrameToX(span.End + 1 - span.FadeOut));
         string name = clip.Kind == StoryClipKind.Title ? L.T("タイトル") : Path.GetFileName(clip.File);
-        ctx.DrawText(Text(name, 11, white), new Point(inner.X + 4, inner.Y + 2));
+        Text(name, 11, white).Draw(ctx, new Point(inner.X + 4, inner.Y + 2));
         string length = FormatSeconds(clip.Seconds) + (clip.EffectiveSpeed != 1 ? $"  ×{clip.EffectiveSpeed:0.##}" : "");
-        ctx.DrawText(Text(length, 10, white), new Point(inner.X + 4, inner.Bottom - 15));
+        Text(length, 10, white).Draw(ctx, new Point(inner.X + 4, inner.Bottom - 15));
         // 付いている設定の印
         var marks = new List<string>();
         if (clip.Caption.Trim().Length > 0) marks.Add("T");
@@ -548,7 +572,7 @@ public sealed class StoryboardStrip : Control
         if (marks.Count > 0)
         {
             var m = Text(string.Join(" ", marks), 10, white);
-            ctx.DrawText(m, new Point(Math.Max(inner.X + 40, visibleRight - m.Width - 4), inner.Bottom - 15));
+            m.Draw(ctx, new Point(Math.Max(inner.X + 40, visibleRight - m.Width - 4), inner.Bottom - 15));
         }
 
         // 切り替え効果の印 (クリップの入り)
@@ -562,7 +586,7 @@ public sealed class StoryboardStrip : Control
                 GradientStops = { new GradientStop(Color.FromArgb(200, 0, 0, 0), 0), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) },
             };
             ctx.FillRectangle(grad, tr);
-            ctx.DrawText(Text("◆", 10, white), new Point(inner.X + 3, inner.Y + thumbTop + 2));
+            Text("◆", 10, white).Draw(ctx, new Point(inner.X + 3, inner.Y + thumbTop + 2));
         }
         // 最後に黒へフェードアウトする印 (クリップの出)
         var board = _editor.Board;
@@ -615,7 +639,7 @@ public sealed class StoryboardStrip : Control
             }
             if (!SimpleMedia.Exists(span.Music.File)) DrawMissing(ctx, inner, small: true);
             string label = "♪ " + Path.GetFileName(span.Music.File) + (span.Music.Loop ? "  ↻" : "") + (span.Music.Duck ? "  ↓" : "");
-            ctx.DrawText(Text(label, 11, Brushes.White), new Point(inner.X + 4, inner.Y + (inner.Height - 15) / 2));
+            Text(label, 11, Brushes.White).Draw(ctx, new Point(inner.X + 4, inner.Y + (inner.Height - 15) / 2));
         }
         if (selected) ctx.DrawRectangle(null, new Pen(Svc.Brush("Accent"), 2), inner.Deflate(1));
     }
@@ -635,7 +659,7 @@ public sealed class StoryboardStrip : Control
         using (ctx.PushClip(area))
         {
             ctx.FillRectangle(error, bg);
-            ctx.DrawText(t, new Point(bg.X + 3, bg.Y + 1));
+            t.Draw(ctx, new Point(bg.X + 3, bg.Y + 1));
         }
     }
 

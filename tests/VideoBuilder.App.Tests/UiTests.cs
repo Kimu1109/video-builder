@@ -1951,6 +1951,50 @@ public class UiTests
         Assert.True(ed.CanEdit);
     }
 
+    /// <summary>
+    /// タイムラインとストーリーボードは、描き直しても文字を組版し直さない (設計書 22.85)。
+    /// 描き直しの時間とメモリの確保も出す (確かめるのは組版の回数だけ)。
+    /// </summary>
+    [AvaloniaFact]
+    public void Timeline_and_storyboard_reuse_text_layouts_when_redrawn()
+    {
+        var w = Open();
+        var s = Svc.Session;
+        for (int layer = 0; layer < 40; layer++)
+            for (int k = 0; k < 50; k++)
+            {
+                var o = ObjectFactory.Create(k % 2 == 0 ? EffectRegistry.Text : EffectRegistry.Shape, layer, k * 10, 9);
+                if (k % 2 == 0) { o.Main.Values["text"] = $"テロップ {layer}-{k}"; ObjectFactory.AddFilter(o, "filter.border"); ObjectFactory.AddFilter(o, "filter.blur"); }
+                s.Scene.Objects.Add(o);
+            }
+        s.NotifyChanged();
+        Pump();
+        double Measure(Control c, Func<long> made, string name)
+        {
+            var size = new PixelSize(Math.Max(100, (int)c.Bounds.Width), Math.Max(100, (int)c.Bounds.Height));
+            using var bmp = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Vector(96, 96));
+            bmp.Render(c);
+            long before = made();
+            for (int i = 0; i < 10; i++) bmp.Render(c);
+            Assert.Equal(before, made());
+            long a0 = GC.GetAllocatedBytesForCurrentThread();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < 50; i++) bmp.Render(c);
+            double ms = sw.Elapsed.TotalMilliseconds / 50;
+            Console.WriteLine($"BENCH {name} {size}: {ms:F2} ms, {(GC.GetAllocatedBytesForCurrentThread() - a0) / 50 / 1024} KB / 描き直し");
+            return ms;
+        }
+        var canvas = w.Timeline.Canvas;
+        Measure(canvas, () => canvas.TextLayoutsMade, "timeline");
+
+        var simple = OpenSimple();
+        Svc.Storyboard.AddClips(Enumerable.Range(0, 30).Select(i => ColorTitle(i % 2 == 0 ? "#FF0000" : "#00FF00")).ToArray());
+        Svc.Storyboard.Select(null);
+        Pump();
+        var strip = simple.Simple.Strip;
+        Measure(strip, () => strip.TextLayoutsMade, "storyboard");
+    }
+
     [AvaloniaFact]
     public void Clicking_the_storyboard_selects_and_seeks_and_dragging_reorders()
     {

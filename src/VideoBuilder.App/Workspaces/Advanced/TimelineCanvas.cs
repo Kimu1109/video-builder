@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Platform.Storage;
 using VideoBuilder.App.Controls;
 using VideoBuilder.App.Services;
@@ -62,7 +63,7 @@ public sealed class TimelineCanvas : Control
         _session.SelectionChanged += InvalidateVisual;
         _session.SceneChanged += () => { _scrollX = _scrollY = 0; ViewChanged?.Invoke(); InvalidateVisual(); };
         _session.FrameChanged += OnFrameChanged;
-        Svc.Theme.Changed += () => { _brushes.Clear(); _pens.Clear(); _textCache.Clear(); InvalidateVisual(); };
+        Svc.Theme.Changed += () => { _brushes.Clear(); _pens.Clear(); ClearTexts(); InvalidateVisual(); };
         Svc.Waveforms.Updated += InvalidateVisual;
         Svc.Thumbnails.Updated += InvalidateVisual;
     }
@@ -160,15 +161,31 @@ public sealed class TimelineCanvas : Control
         return b;
     }
 
-    // 文字の組版は重いので、同じ文字・大きさ・色のものは使い回す
-    private readonly Dictionary<(string, double, bool, IBrush), FormattedText> _textCache = new();
+    // 文字の組版は重いので、同じ文字・大きさ・色のものは使い回す。
+    // FormattedText ではなく TextLayout で持つ: Avalonia 12 の FormattedText は、作っておいても描くたびに組版し直す
+    // (1 回 30〜50 µs・3〜5 KB の確保)。TextLayout は組版の結果を持っていて、描くだけ (約 3〜5 µs) で済む (設計書 22.85)
+    private readonly Dictionary<(string, double, bool, IBrush), TextLayout> _textCache = new();
 
-    private FormattedText Text(string s, IBrush brush, double size = 11, bool mono = false)
+    /// <summary>文字を組版した回数 (テスト用)。</summary>
+    internal long TextLayoutsMade { get; private set; }
+
+    private void ClearTexts()
+    {
+        foreach (var t in _textCache.Values) t.Dispose();
+        _textCache.Clear();
+    }
+
+    private TextLayout Text(string s, IBrush brush, double size = 11, bool mono = false)
     {
         var key = (s, size, mono, brush);
         if (_textCache.TryGetValue(key, out var t)) return t;
-        if (_textCache.Count > 800) _textCache.Clear();
-        t = new FormattedText(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, mono ? _mono : _typeface, size, brush);
+        if (_textCache.Count > 800)
+        {
+            foreach (var old in _textCache.Values) old.Dispose();
+            _textCache.Clear();
+        }
+        t = new TextLayout(s, mono ? _mono : _typeface, size, brush);
+        TextLayoutsMade++;
         _textCache[key] = t;
         return t;
     }
@@ -313,7 +330,7 @@ public sealed class TimelineCanvas : Control
                 double x = Math.Round(FrameToX(f)) + 0.5;
                 bool isMajor = f % major == 0;
                 ctx.DrawLine(tickPen, new Point(x, isMajor ? 4 : RulerHeight - 5), new Point(x, RulerHeight));
-                if (isMajor) ctx.DrawText(Text(RulerLabel((int)f, major), fg, 10, true), new Point(x + 3, 3));
+                if (isMajor) Text(RulerLabel((int)f, major), fg, 10, true).Draw(ctx, new Point(x + 3, 3));
             }
         }
         if (scene.RangeStart != null || scene.RangeEnd != null)
@@ -335,7 +352,7 @@ public sealed class TimelineCanvas : Control
                 var info = scene.GetLayer(l);
                 var fg = info.Visible ? B("Fg.Primary") : B("Fg.Disabled");
                 var label = Text(string.IsNullOrEmpty(info.Name) ? L.T($"レイヤー {l + 1}") : info.Name, fg);
-                ctx.DrawText(label, new Point(8, y + (lh - label.Height) / 2));
+                label.Draw(ctx, new Point(8, y + (lh - label.Height) / 2));
                 double iy = y + (lh - 14) / 2;
                 var eye = Icons.Get(info.Visible ? "Visibility" : "VisibilityOff");
                 if (eye != null) Icon.Draw(ctx, eye, info.Visible ? B("Fg.Secondary") : B("Fg.Disabled"), new Point(HeaderWidth - 40, iy), 14);
@@ -386,7 +403,7 @@ public sealed class TimelineCanvas : Control
                         tx += 18;
                     }
                     var label = Text(Labels.Object(o), Brushes.White);
-                    ctx.DrawText(label, new Point(tx, y + (lh - 1 - label.Height) / 2));
+                    label.Draw(ctx, new Point(tx, y + (lh - 1 - label.Height) / 2));
                     // 付いているエフェクト: 名前の後ろに「fx モザイク, ぼかし」と小さく出す (付いていることが一目で分かるように)
                     var filters = o.Effects.Where(e => !ReferenceEquals(e, o.Main) && e.Definition.Category is EffectCategory.Filter or EffectCategory.AudioFilter).ToList();
                     if (filters.Count > 0 && rect.Right - (tx + label.Width) > 30)
@@ -396,7 +413,7 @@ public sealed class TimelineCanvas : Control
                         double fxX = tx + label.Width + 8;
                         var box = new Rect(fxX - 3, y + (lh - 1 - fx.Height) / 2 - 1, fx.Width + 6, fx.Height + 2);
                         ctx.FillRectangle(FxBack, box, 3);
-                        ctx.DrawText(fx, new Point(fxX, box.Y + 1));
+                        fx.Draw(ctx, new Point(fxX, box.Y + 1));
                     }
                 }
             }
