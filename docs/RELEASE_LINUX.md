@@ -54,7 +54,7 @@ git tag v0.2.0 && git push --tags
 package.yml (タグで起動)
   ├─ linux (x64 / arm64)      → tar.gz・AppImage・.zsync
   ├─ flatpak (x64 / arm64)    → .flatpak バンドル (確認用。配るのは Flathub)
-  ├─ windows / macos          → zip (今回は対象外だが同じ Release に載せる)
+  ├─ windows / macos          → zip (今は Release に載せない。下の「段階 1〜3 で決めたこと」)
   └─ release (新しいジョブ。上がすべて成功したら)
         1. Artifacts を集めて名前をそろえる
         2. SHA256SUMS を作り、署名する (SHA256SUMS.sig)
@@ -233,6 +233,9 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
 - 同梱した x264・x265 などが Ubuntu のどのソースパッケージの何版かは、`ffmpeg/build.sh --bundle` が `ffmpeg/licenses/system-packages.txt` に書く。
   release ジョブはそれを tar.gz から読み、`apt-get source` で同じ版のソースを取って `*-linux-third-party-sources.tar` に入れる。
 - Windows・macOS の zip に同梱した MSYS2・Homebrew のライブラリのソースは、まだ Release に入れていない (残り。段階 3 の続き)。
+  GPL の条件を満たさないまま配らないよう、ソースを入れられるまでは **zip を Release に載せない** (`v0.1.0` は Linux だけ)。
+  `assemble.sh` は `VB_RELEASE_ZIPS=1` のときだけ zip を求める。載せるようにするときは、`package.yml` の release ジョブで
+  `VB_RELEASE_ZIPS=1` にし、`needs` に `windows`・`macos` を戻す。zip は今までどおり Actions の Artifacts から取れる。
 
 ## 9. 決めておきたいこと
 
