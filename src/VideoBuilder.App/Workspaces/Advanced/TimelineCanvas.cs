@@ -144,6 +144,10 @@ public sealed class TimelineCanvas : Control
 
     private readonly Dictionary<(string, double), IPen> _pens = new();
 
+    /// <summary>シーンの終わりより後ろを暗くする色 (描くたびに作らない)。</summary>
+    private static readonly IBrush AfterEndShade = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Colors.Black, 0.12);
+
+    // 描くたびに作っていたペンは、P (テーマを変えるまで使い回す) にした (設計書 22.84)
     private IPen P(string key, double thickness = 1)
     {
         if (!_pens.TryGetValue((key, thickness), out var p)) _pens[(key, thickness)] = p = new Pen(B(key), thickness);
@@ -215,7 +219,7 @@ public sealed class TimelineCanvas : Control
         double W = Bounds.Width, H = Bounds.Height, lh = LayerHeight;
         var scene = _session.Scene;
         var content = new Rect(HeaderWidth, RulerHeight, ViewportWidth, ViewportHeight);
-        var borderPen = new Pen(B("Border.Default"));
+        var borderPen = P("Border.Default");
 
         ctx.FillRectangle(B("Bg.Base"), new Rect(0, 0, W, H));
         int firstLayer = Math.Max(0, YToLayer(RulerHeight)), lastLayer = Math.Min(Scene.LayerCount - 1, YToLayer(H));
@@ -234,7 +238,7 @@ public sealed class TimelineCanvas : Control
                 ctx.DrawLine(borderPen, new Point(HeaderWidth, y + lh - 0.5), new Point(W, y + lh - 0.5));
             }
             // 縦のグリッド: 時間 (大目盛ごと) または BPM (拍・小節ごと)
-            var gridPen = new Pen(B("Border.Default"), 1);
+            var gridPen = P("Border.Default");
             var grid = _session.Project.Grid;
             if (grid.Mode == GridMode.Time)
             {
@@ -249,7 +253,7 @@ public sealed class TimelineCanvas : Control
                 double fps = _session.Project.Settings.Fps.Value, beatFrames = 60.0 / grid.Bpm * fps, offset = grid.OffsetSeconds * fps;
                 int beats = Math.Max(1, grid.Beats);
                 bool showBeats = beatFrames * _ppf >= 6, showBars = beatFrames * beats * _ppf >= 6;
-                var barPen = new Pen(B("Border.Strong"), 1);
+                var barPen = P("Border.Strong");
                 if (showBars && beatFrames > 0)
                 {
                     long k0 = (long)Math.Ceiling((firstFrame - offset) / beatFrames);
@@ -278,7 +282,7 @@ public sealed class TimelineCanvas : Control
             // シーンの終端より後ろを少し暗くする
             double endX = FrameToX(scene.Length);
             if (scene.Length > 0 && endX < W)
-                ctx.FillRectangle(new SolidColorBrush(Colors.Black, 0.12), new Rect(Math.Max(HeaderWidth, endX), RulerHeight, W - endX, ViewportHeight));
+                ctx.FillRectangle(AfterEndShade, new Rect(Math.Max(HeaderWidth, endX), RulerHeight, W - endX, ViewportHeight));
 
             // オブジェクト
             foreach (var o in scene.Objects)
@@ -292,17 +296,17 @@ public sealed class TimelineCanvas : Control
                 double dy = LayerToY(drop.Layer), dx = Math.Round(FrameToX(drop.Frame)) + 0.5;
                 var accent = ((ISolidColorBrush)B("Accent")).Color;
                 ctx.FillRectangle(new SolidColorBrush(accent, 0.18), new Rect(Math.Max(HeaderWidth, dx), dy, Math.Max(0, W - dx), lh));
-                ctx.DrawLine(new Pen(B("Accent"), 2), new Point(dx, dy), new Point(dx, dy + lh));
+                ctx.DrawLine(P("Accent", 2), new Point(dx, dy), new Point(dx, dy + lh));
             }
             if (_drag == Drag.Rubber)
-                ctx.DrawRectangle(new SolidColorBrush(((ISolidColorBrush)B("Accent")).Color, 0.15), new Pen(B("Accent")), _rubber);
+                ctx.DrawRectangle(new SolidColorBrush(((ISolidColorBrush)B("Accent")).Color, 0.15), P("Accent"), _rubber);
         }
 
         // ルーラー
         ctx.FillRectangle(B("Bg.Panel"), new Rect(0, 0, W, RulerHeight));
         using (ctx.PushClip(new Rect(HeaderWidth, 0, ViewportWidth, RulerHeight)))
         {
-            var tickPen = new Pen(B("Border.Strong"));
+            var tickPen = P("Border.Strong");
             var fg = B("Fg.Secondary");
             for (long f = firstFrame / minor * minor; f <= lastFrame; f += minor)
             {
@@ -340,7 +344,7 @@ public sealed class TimelineCanvas : Control
                 ctx.DrawLine(borderPen, new Point(0, y + lh - 0.5), new Point(HeaderWidth, y + lh - 0.5));
             }
         }
-        ctx.DrawLine(new Pen(B("Border.Strong")), new Point(HeaderWidth - 0.5, 0), new Point(HeaderWidth - 0.5, H));
+        ctx.DrawLine(P("Border.Strong"), new Point(HeaderWidth - 0.5, 0), new Point(HeaderWidth - 0.5, H));
 
         // 現在位置カーソルは PlayheadOverlay が描く (再生中にこのコントロール全体を描き直さないため)
     }

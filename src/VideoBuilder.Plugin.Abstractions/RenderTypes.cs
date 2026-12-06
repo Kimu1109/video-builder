@@ -78,6 +78,7 @@ public readonly struct EffectArgs
 {
     public Effect Effect { get; init; }
     public TimelineObject Object { get; init; }
+    /// <summary>区間境界 (開始, 中間点..., 終了)。オブジェクトが覚えている配列なので、書き換えないこと。</summary>
     public int[] Bounds { get; init; }
     public RenderContext Context { get; init; }
     /// <summary>フレームバッファ全体にかけている (フィルタオブジェクト) か。</summary>
