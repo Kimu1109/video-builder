@@ -56,14 +56,15 @@ dotnet test                                        # VB_REQUIRE_FFMPEG=1 で、f
 dotnet run --project src/VideoBuilder.App -- --demo
 ```
 
-- 動画・音声のテストは `ffmpeg` コマンドで素材を作る。ない環境では何も確かめずに成功するので、通ったことを過信しない。
+- 動画・音声のテストは `ffmpeg` コマンドで素材を作る。ない環境では何も確かめずに成功するので、通ったことを過信しない。FFmpeg 9 の共有ライブラリは `VIDEO_BUILDER_FFMPEG` で指定する (`packaging/ffmpeg/build.sh --prefix` で作れる)。
+- 動画のデコード・シーク・書き出し・プロキシ・音声の速さは `tools/bench/media.sh` で測る ([22.90](docs/impl/performance.md#2290-動画音声の計測の土台-再生シーク書き出しプロキシ音声))。
 - 画面の確認用の起動オプション: `--screenshot <png>` (画像に保存して終了)、`--report-preview`・`--report-setup`・`--report-audio`・`--startup-time`、`--gpu` / `--cpu`、`--theme`、`--lang`。
 - 画面の文言を足したら `tools/I18n/en.txt` に行を足して `python3 tools/I18n/generate.py`。アイコンは `tools/IconGen/icons.txt` に足して `tools/IconGen/generate.py`。
 
 ## 守ること
 
 - 設計書の節番号 (22.NN) は変えない。ソースコードのコメントが「設計書 22.NN」で参照している。
-- 新しく実装したことは、次の番号 (いまの最後は 22.89) の節として、話題の合う `docs/impl/` の文書の末尾に足し、下の索引にも 1 行足す。合う文書がなければ新しく作り、[DESIGN.md](docs/DESIGN.md) の「22.5 以降」の表とこのファイルの表にも足す。
+- 新しく実装したことは、次の番号 (いまの最後は 22.92) の節として、話題の合う `docs/impl/` の文書の末尾に足し、下の索引にも 1 行足す。合う文書がなければ新しく作り、[DESIGN.md](docs/DESIGN.md) の「22.5 以降」の表とこのファイルの表にも足す。
 - 節の書き方はこれまでに合わせる: やさしい日本語、要点は表、`#### 確かめたこと` (実機・環境・測った値)・`#### しなかったこと` (理由つき)・`#### 途中で見つけて直したこと` を必要に応じて付ける。未確認のことは未確認と書く。
 - 設計 (1〜21 章) と違う作りにしたら、22.2 (設計書との差分) に書く。できていないこと・確かめていないことが変わったら 22.3・22.4 を直す。
 - 文書の中のリンクは、ほかの文書の節なら `impl/xxx.md#見出しのアンカー` のようにファイル名を付ける。
@@ -157,3 +158,6 @@ dotnet run --project src/VideoBuilder.App -- --demo
 | 22.87 | 設定ファイルをビルド時に作った型の情報で読む・起動時間の内訳を正しく出す | [performance.md](docs/impl/performance.md) |
 | 22.88 | フィルタを全部測って遅いものを探す (ASCII アートを 4 倍速く) | [performance.md](docs/impl/performance.md) |
 | 22.89 | GPU 描画のフィルタを全部測る (ASCII アートの切り抜きをシェーダーで) | [performance.md](docs/impl/performance.md) |
+| 22.90 | 動画・音声の計測の土台 (再生・シーク・書き出し・プロキシ・音声) | [performance.md](docs/impl/performance.md) |
+| 22.91 | プロキシの作成: 縮小を複数スレッドで・GPU からの写し取りを別の段に | [performance.md](docs/impl/performance.md) |
+| 22.92 | シークで、目的のフレームより前の参照されないフレームをデコードしない | [performance.md](docs/impl/performance.md) |

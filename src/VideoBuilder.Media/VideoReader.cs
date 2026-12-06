@@ -356,9 +356,10 @@ public sealed unsafe class VideoReader : IDisposable
                 Seek(target);
                 _skippedFrames = true;
                 _dec->skip_frame = AVDiscard.AVDISCARD_NONKEY;
+                _keyframesOnly = true;
                 bool got;
                 try { got = DecodeNext(); }
-                finally { _dec->skip_frame = AVDiscard.AVDISCARD_DEFAULT; }
+                finally { _dec->skip_frame = AVDiscard.AVDISCARD_DEFAULT; _keyframesOnly = false; }
                 if (got && _hasFrame && Math.Abs(target - _curPts) <= limit)
                 {
                     KeyframeShortcuts++;
@@ -410,12 +411,18 @@ public sealed unsafe class VideoReader : IDisposable
         {
             if (!_hasFrame || _skippedFrames || target < _curPts || target > _curPts + seekAhead)
                 Seek(target);
-            while (!(_hasFrame && target < _curPts + _curDur))
+            // 目的のフレームより前で表示が終わるフレームは、使わずに捨てるだけなので、ほかから参照されないものはデコードしない
+            _skipBefore = SkipFramesBeforeTarget ? target : long.MinValue;
+            try
             {
-                // 末尾が近いときは、今のフレームを先に変換しておく (末尾に達するとデコーダ側のフレームが消えるため)
-                if (_draining && _hasFrame && !_converted) Convert();
-                if (!DecodeNext()) break;   // 末尾: 最後のフレームをそのまま使う
+                while (!(_hasFrame && target < _curPts + _curDur))
+                {
+                    // 末尾が近いときは、今のフレームを先に変換しておく (末尾に達するとデコーダ側のフレームが消えるため)
+                    if (_draining && _hasFrame && !_converted) Convert();
+                    if (!DecodeNext()) break;   // 末尾: 最後のフレームをそのまま使う
+                }
             }
+            finally { _skipBefore = long.MinValue; }
         }
         if (!_hasFrame) return IntPtr.Zero;
         if (!_converted) Convert();
@@ -452,6 +459,33 @@ public sealed unsafe class VideoReader : IDisposable
         FFmpegLoader.DiscardOtherStreams(_fmt, _stream);
     }
 
+    // ---- シークの先までデコードするとき、参照されないフレームを飛ばす (設計書 22.92) ----
+    //
+    // シークすると、前のキーフレームから目的のフレームまで全部をデコードする。目的のフレームより前で表示が終わるフレームは
+    // 捨てるだけなので、ほかのフレームから参照されないもの (参照されない B フレームなど) はデコードしなくてよい。
+    // パケットごとに、表示の終わり (pts + 長さ) が目的の時刻以前なら skip_frame = AVDISCARD_NONREF にしてデコーダに渡す。
+    // 参照されるフレームはデコードするので、目的のフレームの絵は変わらない。環境変数 VIDEO_BUILDER_SEEK_SKIP=0 で以前どおり
+
+    /// <summary>シークの先までデコードするとき、参照されないフレームを飛ばすか。テストで変える。</summary>
+    internal static bool SkipFramesBeforeTarget { get; set; } = Environment.GetEnvironmentVariable("VIDEO_BUILDER_SEEK_SKIP") != "0";
+
+    /// <summary>この時刻より前で表示が終わるフレームは、参照されなければデコードしない (long.MinValue なら飛ばさない)。</summary>
+    private long _skipBefore = long.MinValue;
+    /// <summary>キーフレームだけをデコードしている (GetFrameNear)。skip_frame をパケットごとに変えない。</summary>
+    private bool _keyframesOnly;
+
+    /// <summary>飛ばしたフレームの数は数えられない (デコーダの中で捨てる) ので、飛ばす設定で渡したパケットの数 (テスト用)。</summary>
+    internal int PacketsSentWithSkip { get; private set; }
+
+    private bool SkipsPacket(AVPacket* pkt)
+    {
+        if (_skipBefore == long.MinValue || pkt->pts == ffmpeg.AV_NOPTS_VALUE) return false;
+        long dur = pkt->duration > 0 ? pkt->duration : _defaultDur;
+        if (pkt->pts + dur > _skipBefore) return false;
+        PacketsSentWithSkip++;
+        return true;
+    }
+
     private bool DecodeNext()
     {
         if (_eof) return false;
@@ -483,7 +517,11 @@ public sealed unsafe class VideoReader : IDisposable
                 _draining = true;
                 continue;
             }
-            if (_pkt->stream_index == _stream) ffmpeg.avcodec_send_packet(_dec, _pkt);
+            if (_pkt->stream_index == _stream)
+            {
+                if (!_keyframesOnly) _dec->skip_frame = SkipsPacket(_pkt) ? AVDiscard.AVDISCARD_NONREF : AVDiscard.AVDISCARD_DEFAULT;
+                ffmpeg.avcodec_send_packet(_dec, _pkt);
+            }
             else OtherStreamPackets++;
             ffmpeg.av_packet_unref(_pkt);
         }

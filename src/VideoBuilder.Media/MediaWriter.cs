@@ -56,7 +56,7 @@ public sealed unsafe class MediaWriter : IDisposable
     /// 色変換の準備をする。threads が 2 以上なら、FFmpeg の中で画面を帯に分けて複数スレッドで変換する設定にする
     /// (sws_scale_frame で使う)。そうできなければ 1 スレッドの変換 (sws_scale で使う) にする。
     /// </summary>
-    private static SwsContext* CreateScaler(int sw, int sh, AVPixelFormat sf, int dw, int dh, AVPixelFormat df, int flags, int threads, out bool threaded)
+    internal static SwsContext* CreateScaler(int sw, int sh, AVPixelFormat sf, int dw, int dh, AVPixelFormat df, int flags, int threads, out bool threaded)
     {
         threaded = false;
         if (threads > 1)

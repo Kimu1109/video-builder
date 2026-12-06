@@ -37,6 +37,8 @@ public class ProxySegmentTests : IDisposable
     {
         HardwareDecoding.TestPretendHardware = false;
         ProxyGenerator.TestHardwareFailAfterFrames = -1;
+        ProxyGenerator.TestTransferFailAfterFrames = -1;
+        ProxyGenerator.ScaleThreads = Math.Clamp(Environment.ProcessorCount, 1, 8);
         ProxyStore.Directory = _oldDirectory;
         ProxyStore.NotifyChanged();
         try { Directory.Delete(_dir, true); } catch { }
@@ -160,6 +162,45 @@ public class ProxySegmentTests : IDisposable
         Assert.Equal(-1, ProxyGenerator.TestHardwareFailAfterFrames);   // 失敗を起こした
         Assert.True(ProxyStore.Exists(_clip));
         AssertFramesLineUp(10, 20.0, 23.0, 30, 45);
+    }
+
+    /// <summary>
+    /// GPU からメモリへの写し取りは、デコードとは別の段で行う (設計書 22.91)。そこで失敗しても、その区切りを
+    /// ソフトウェアのデコードで作り直して最後まで作る。区切りの途中 (700) と、区切り 0 の最後のフレーム (599。
+    /// デコードの側が区切りの終わりを送ったあとで失敗する) の両方。
+    /// </summary>
+    [Theory]
+    [InlineData(700)]
+    [InlineData(599)]
+    public void A_transfer_failure_falls_back_to_software_and_finishes(int failAfter)
+    {
+        if (!_ready) return;
+        HardwareDecoding.TestPretendHardware = true;
+        ProxyGenerator.TestTransferFailAfterFrames = failAfter;
+        ProxyGenerator.Create(_clip, Folder, 2, null, CancellationToken.None);
+        Assert.Equal(-1, ProxyGenerator.TestTransferFailAfterFrames);   // 失敗を起こした
+        Assert.True(ProxyStore.Exists(_clip));
+        Assert.Equal(3, Directory.GetFiles(Folder, "*.mkv").Length);
+        Assert.Empty(Directory.GetFiles(Folder, "*.part"));
+        AssertFramesLineUp(0, 10, 19.95, 20.0, 23.0, 30, 39.97, 40.0, 45);
+    }
+
+    /// <summary>縮小を複数スレッドで行っても (設計書 22.91)、1 スレッドのときとまったく同じフレームになる。</summary>
+    [Fact]
+    public void Scaling_with_several_threads_makes_exactly_the_same_frames()
+    {
+        if (!_ready) return;
+        var times = new[] { 0.0, 7.3, 19.95, 20.0, 33.3, 49.9 };
+        byte[][] Make(int threads)
+        {
+            ProxyGenerator.ScaleThreads = threads;
+            ProxyStore.Delete(_clip);
+            ProxyGenerator.Create(_clip, Folder, 2, null, CancellationToken.None);
+            return times.Select(t => FromProxy(_clip, t)).ToArray();
+        }
+        var single = Make(1);
+        var several = Make(8);
+        for (int i = 0; i < times.Length; i++) Assert.Equal(single[i], several[i]);
     }
 
     [Fact]
