@@ -342,12 +342,15 @@ public static unsafe class PixelOps
     /// Skia の描画を横帯に分けて、複数スレッドで同時に行う (Skia の CPU 描画は 1 回の描画が 1 スレッドでしか動かないため)。
     /// draw は帯ごとに別々の SKCanvas で呼ばれるので、共有するのは読み取り専用のもの (SKImage・SKPaint・フィルタ) だけにする。
     /// </summary>
+    /// <summary>テスト用: DrawParallel の帯の数の上限 (null ならコアの数)。帯に分けても 1 本で描いても同じ絵になるかを確かめる。</summary>
+    internal static int? DrawBandsOverride { get; set; }
+
     public static SKImage DrawParallel(int width, int height, Action<SKCanvas> draw)
     {
         var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
         int rowBytes = width * 4;
         IntPtr pixels = PixelPool.Rent((long)rowBytes * height);   // 使い回しのバッファ。帯ごとに最初に透明で塗る
-        int cores = Environment.ProcessorCount;
+        int cores = DrawBandsOverride ?? Environment.ProcessorCount;
         int bands = (long)width * height < 256 * 1024 || cores == 1 ? 1 : Math.Min(cores, Math.Max(1, height / 64));
         void Band(int b)
         {

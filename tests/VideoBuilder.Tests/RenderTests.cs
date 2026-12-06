@@ -1227,6 +1227,41 @@ public class OptimizationTests
         Console.WriteLine($"BENCH many objects: {sw.Elapsed.TotalMilliseconds / 600:F3} ms/frame, {(GC.GetAllocatedBytesForCurrentThread() - a0) / 600 / 1024} KB/frame");
     }
 
+    /// <summary>
+    /// ASCII アートは、CPU 描画で横帯ごとに、その帯にかかる行の文字だけを描く (設計書 22.88)。
+    /// 帯に分けて描いても、1 本で描いても、同じ絵になる (帯の境目で文字が欠けない)。
+    /// </summary>
+    [Theory]
+    [InlineData("0", "0")]
+    [InlineData("1", "1")]
+    [InlineData("2", "1")]
+    public void Ascii_art_is_the_same_with_and_without_bands(string chars, string color)
+    {
+        var p = new Project(); p.Settings.Width = 1280; p.Settings.Height = 720;
+        var o = ObjectFactory.Create(EffectRegistry.Shape, 0, 0, 60);
+        o.Main.Tracks["size"] = new AnimatedValue(600);
+        o.Main.Values["color"] = "#3A8EE6";
+        var fx = ObjectFactory.AddFilter(o, "filter.ascii");
+        fx.Values["chars"] = chars; fx.Values["color"] = color;
+        fx.Tracks["size"] = new AnimatedValue(17);   // 行の高さが帯の高さで割り切れないように
+        p.Root.Objects.Add(o);
+        byte[] Render(int? bands)
+        {
+            PixelOps.DrawBandsOverride = bands;
+            try
+            {
+                using var engine = new RenderEngine();
+                using var bmp = new SKBitmap(new SKImageInfo(1280, 720, SKColorType.Bgra8888, SKAlphaType.Premul));
+                engine.RenderToBitmap(p, p.Root, 0, bmp);
+                return bmp.Bytes;
+            }
+            finally { PixelOps.DrawBandsOverride = null; }
+        }
+        var single = Render(1);
+        Assert.Equal(single, Render(7));
+        Assert.Equal(single, Render(16));
+    }
+
     [Fact]
     public void Filter_cache_keeps_working_with_many_objects_on_screen()
     {
