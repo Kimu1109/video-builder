@@ -23,8 +23,10 @@ public partial class App : Application
             int lang = Array.IndexOf(args, "--lang");
             if (lang >= 0 && lang + 1 < args.Length)
                 Svc.LanguageOverride = args[lang + 1].ToLowerInvariant() switch { "en" => Language.English, "ja" => Language.Japanese, _ => null };
+            // ここに来た時刻。プロセスの開始時刻 (Process.StartTime) は、Linux では読むのに約 160 ms かかるので、
+            // 起動の途中では読まない。起動時間を出すとき (--startup-time) だけ、ウィンドウを出したあとで読む (設計書 22.86)
+            long entered = System.Diagnostics.Stopwatch.GetTimestamp();
             var phase = System.Diagnostics.Stopwatch.StartNew();
-            double sinceStart = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
             Svc.Initialize(this);
             double initMs = phase.Elapsed.TotalMilliseconds; phase.Restart();
             ApplyOverrides(args);
@@ -62,8 +64,12 @@ public partial class App : Application
                 // 起動にかかった時間 (プロセス開始 → ウィンドウ表示) を出力して終了する (計測用)
                 main.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
                 {
-                    var elapsed = DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime;
-                    Console.WriteLine($"startup: {elapsed.TotalMilliseconds:0} ms (ランタイムと Avalonia の起動 {sinceStart:0} / 初期化 {initMs:0} / ウィンドウ作成 {windowMs:0} / 表示まで {elapsed.TotalMilliseconds - sinceStart - initMs - windowMs:0})");
+                    // 今の時刻とここまでの時間を先に控えてから、遅いプロセスの開始時刻を読む
+                    var now = DateTime.Now;
+                    double inApp = System.Diagnostics.Stopwatch.GetElapsedTime(entered).TotalMilliseconds;
+                    var elapsed = now - System.Diagnostics.Process.GetCurrentProcess().StartTime;
+                    double sinceStart = elapsed.TotalMilliseconds - inApp;
+                    Console.WriteLine($"startup: {elapsed.TotalMilliseconds:0} ms (ランタイムと Avalonia の起動 {sinceStart:0} / 初期化 {initMs:0} / ウィンドウ作成 {windowMs:0} / 表示まで {inApp - initMs - windowMs:0})");
                     Svc.Session.History.MarkSaved();
                     desktop.Shutdown();
                 }, DispatcherPriority.Background);
