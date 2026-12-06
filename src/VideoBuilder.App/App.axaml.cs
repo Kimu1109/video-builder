@@ -64,10 +64,11 @@ public partial class App : Application
                 // 起動にかかった時間 (プロセス開始 → ウィンドウ表示) を出力して終了する (計測用)
                 main.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
                 {
-                    // 今の時刻とここまでの時間を先に控えてから、遅いプロセスの開始時刻を読む
-                    var now = DateTime.Now;
+                    // ここまでの時間と今の時刻 (UTC) を先に控えてから、遅いプロセスの開始時刻を読む。
+                    // 地方時 (DateTime.Now・Process.StartTime) は、初めて使うときにタイムゾーンを読むので遅い (約 180 ms。設計書 22.87)
                     double inApp = System.Diagnostics.Stopwatch.GetElapsedTime(entered).TotalMilliseconds;
-                    var elapsed = now - System.Diagnostics.Process.GetCurrentProcess().StartTime;
+                    var now = DateTime.UtcNow;
+                    var elapsed = now - System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
                     double sinceStart = elapsed.TotalMilliseconds - inApp;
                     Console.WriteLine($"startup: {elapsed.TotalMilliseconds:0} ms (ランタイムと Avalonia の起動 {sinceStart:0} / 初期化 {initMs:0} / ウィンドウ作成 {windowMs:0} / 表示まで {inApp - initMs - windowMs:0})");
                     Svc.Session.History.MarkSaved();

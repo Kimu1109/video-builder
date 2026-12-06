@@ -88,4 +88,35 @@ public class AppSettingsTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    /// <summary>
+    /// 設定ファイルは、ビルド時に作った型の情報で読み書きする (設計書 22.87)。以前の反射で読み書きする方法と、
+    /// 同じ文字列を書き、互いに読める。
+    /// </summary>
+    [Fact]
+    public void Settings_json_is_the_same_as_with_reflection()
+    {
+        var reflection = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+            TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+        };
+        var s = new AppSettings
+        {
+            Language = Language.English, EditorMode = EditorMode.Simple, Theme = ThemeMode.Dark, RenderBackend = RenderBackend.Gpu,
+            ScreenGl = ScreenGlMode.Glx, HardwareDecode = VideoBuilder.Media.HardwareDecodeMode.Off, GpuAdapter = "nvidia:0",
+            WindowX = 12, WindowY = null, WindowWidth = 1280.5, LayerHeight = 30, CrossfadeSeconds = 0.25,
+            RecentFiles = { "/a/b.vbproj", "/c/日本語.vbproj" }, LastFolders = { ["video"] = "/home/x" }, Shortcuts = { ["edit.split"] = "K" },
+            Converter = new VideoBuilder.Media.Conversion.ConvertSettings { VideoMode = VideoBuilder.Media.Conversion.StreamMode.Copy, Quality = VideoBuilder.Media.Conversion.QualityLevel.High },
+        };
+        string generated = JsonSerializer.Serialize(s, AppSettings.Options);
+        Assert.Equal(JsonSerializer.Serialize(s, reflection), generated);
+        Assert.Contains("\"renderBackend\": \"gpu\"", generated);
+        // 以前の方法で書いたものを、今の方法で読める (逆も)
+        var back = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(s, reflection), AppSettings.Options)!;
+        Assert.Equal(generated, JsonSerializer.Serialize(back, AppSettings.Options));
+        Assert.Equal(generated, JsonSerializer.Serialize(JsonSerializer.Deserialize<AppSettings>(generated, reflection), reflection));
+    }
 }

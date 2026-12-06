@@ -104,11 +104,17 @@ public sealed class AppSettings
     /// <summary>「次のクリップとつなぐ (クロスフェード)」で重ねる長さ (秒)。</summary>
     public double CrossfadeSeconds { get; set; } = 0.5;
 
-    private static readonly JsonSerializerOptions Options = new()
+    /// <summary>
+    /// 読み書きの設定。型の情報はビルド時に作ったもの (<see cref="AppSettingsJson"/>) を使う。
+    /// 実行時に反射で作ると、起動のたびに最初の読み込みに 110〜140 ms かかっていた (ReadyToRun でも。設計書 22.87)。
+    /// 書き出す形は以前と同じ (名前は camelCase、列挙は camelCase の文字列)。
+    /// </summary>
+    internal static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        TypeInfoResolver = AppSettingsJson.Default,
     };
 
     public static AppSettings Load() => Load(AppPaths.SettingsFile);
@@ -244,3 +250,7 @@ public static class AppPaths
     public static string SettingsFile => Path.Combine(ConfigDir, "settings.json");
     public static string AutoSaveDir => Path.Combine(DataDir, "autosave");
 }
+
+/// <summary>設定ファイルの読み書きに使う型の情報 (ビルド時に作る。設計書 22.87)。</summary>
+[JsonSerializable(typeof(AppSettings))]
+internal sealed partial class AppSettingsJson : JsonSerializerContext;
