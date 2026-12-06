@@ -262,11 +262,16 @@ public static partial class Effects
     private static readonly Sksl AsciiGlyphShader = new(Val24Sksl + """
         uniform shader colors;
         uniform shader infos;
-        uniform shader ownerX;  // 行 0・1: 横の組 (偶数・奇数) ごとの、その列を受け持つマスの番号 + 1 (0 はなし)
+        uniform shader ownerX;  // 行 0・1: 横の組 (偶数・奇数) ごとの、その列を受け持つマスの番号 + 1 (0 はなし)。行 2: 左右に重なる帯なら 1
         uniform float group;    // 横の組 (cx % 2)
         uniform float row;      // 今描いている行
         uniform float glyph;    // 今描いている文字の番号
+        uniform float strip;    // 0: 帯によらず描く、1: 帯の外だけ描く、2: 帯の中だけ描く
         half4 main(float2 p) {
+            if (strip != 0) {
+                float inStrip = idx24(ownerX.eval(float2(p.x, 2.5)));
+                if ((strip == 1) == (inStrip != 0)) return half4(0);
+            }
             float ox = idx24(ownerX.eval(float2(p.x, group + 0.5)));
             if (ox == 0) return half4(0);
             float2 cell = float2(ox - 0.5, row + 0.5);
@@ -300,7 +305,30 @@ public static partial class Effects
             if (((c % 2) + 2) % 2 != parity) c += center / cell - c < 0.5f ? -1 : 1;
             return c >= 0 && c < count ? c + 1 : 0;
         }
-        using var ownerX = ValueImage(s.Width, 2, (x, g) => Owner(x + 0.5f, cw, cols, g) / 16777216f);
+        // 左右に重なる所 (偶数の列のマスの左端と、その左の奇数の列の文字の右端が重なる帯)。CPU は左から順に描くので、
+        // そこでは奇数の列の文字の上に偶数の列の文字が来る。偶数の列を先に描くと逆になるので、その帯だけ偶数の列を最後に描き直す。
+        // 帯は、以前は切り抜き (ClipPath) で描き分けていた。行ごと・描き分けごとに切り抜くと GPU で遅い (1080p で約 37 ms) ので、
+        // 帯かどうかを画素ごとに表 (ownerX の 3 行目) で引いて、シェーダーで描き分ける。帯は整数の位置の長方形で、
+        // 切り抜きはアンチエイリアスなし (画素の中心で決まる) だったので、同じ画素が描かれる (設計書 22.89)
+        using var font = new SKFont(face, ch * 1.05f);
+        float minLeft = 0, maxRight = cw;
+        foreach (char chr in ramp)
+        {
+            if (chr == ' ') continue;
+            font.MeasureText(chr.ToString(), out var b);
+            minLeft = MathF.Min(minLeft, b.Left); maxRight = MathF.Max(maxRight, b.Right);
+        }
+        var inStrip = new bool[s.Width];
+        bool overlap = false;
+        for (int cx = 2; cx < cols; cx += 2)
+        {
+            // 描く先の座標 (Redraw は余白なしなので、絵の左上が 0)
+            int l = (int)MathF.Floor(cx * cw + minLeft) - 1, r = (int)MathF.Ceiling((cx - 1) * cw + maxRight) + 1;
+            if (r <= l) continue;
+            overlap = true;
+            for (int i = Math.Max(0, l); i < Math.Min(s.Width, r); i++) inStrip[i] = true;
+        }
+        using var ownerX = ValueImage(s.Width, 3, (x, g) => g < 2 ? Owner(x + 0.5f, cw, cols, g) / 16777216f : inStrip[x] ? 1 / 16777216f : 0);
         if (xs == null || ys == null || ownerX == null) return null;
         using var xsShader = xs.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp);
         using var ysShader = ys.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp);
@@ -317,7 +345,6 @@ public static partial class Effects
         using var colorShader = colors.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp);
         using var infoShader = infos.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp);
         using var oxShader = ownerX.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp);
-        using var font = new SKFont(face, ch * 1.05f);
         return Redraw(s, a, 0, 0, 0, 0, (c, x, y) =>
         {
             // 背景は絵の見えている所だけ
@@ -329,44 +356,37 @@ public static partial class Effects
                 PixelBlend.DrawImage(layer.Canvas, s.Image, x, y, keep);
             }
             using var paint = new SKPaint { IsAntialias = true };
-            // 左右に重なる所 (偶数の列のマスの左端と、その左の奇数の列の文字の右端が重なる帯)。CPU は左から順に描くので、
-            // そこでは奇数の列の文字の上に偶数の列の文字が来る。偶数の列を先に描くと逆になるので、その帯だけ偶数の列を最後に描き直す
-            float minLeft = 0, maxRight = cw;
-            foreach (char chr in ramp)
-            {
-                if (chr == ' ') continue;
-                font.MeasureText(chr.ToString(), out var b);
-                minLeft = MathF.Min(minLeft, b.Left); maxRight = MathF.Max(maxRight, b.Right);
-            }
-            using var strips = new SKPath();
-            for (int cx = 2; cx < cols; cx += 2)
-            {
-                float l = MathF.Floor(x + cx * cw + minLeft) - 1, r = MathF.Ceiling(x + (cx - 1) * cw + maxRight) + 1;
-                if (r > l) strips.AddRect(new SKRect(l, y - s.Height, r, y + s.Height * 2));
-            }
-            bool overlap = !strips.IsEmpty;
+            var kids = new SKRuntimeEffectChildren(glyphFx) { ["colors"] = colorShader, ["infos"] = infoShader, ["ownerX"] = oxShader };
+            var local = SKMatrix.CreateTranslation(x, y);
+            var glyphIds = new ushort[ramp.Length];
+            for (int k = 0; k < ramp.Length; k++) glyphIds[k] = font.GetGlyph(ramp[k]);
+            var pos = new SKPoint[(cols + 1) / 2];
             for (int cy = 0; cy < rows; cy++)
                 for (int pass = 0; pass < (overlap ? 3 : 2); pass++)
                 {
                     int gx = pass == 1 ? 1 : 0;
                     if (gx >= cols) continue;
-                    c.Save();
-                    if (overlap && pass != 1) c.ClipPath(strips, pass == 0 ? SKClipOperation.Difference : SKClipOperation.Intersect, false);
-                    var pos = new SKPoint[(cols - gx + 1) / 2];
-                    for (int i = 0; i < pos.Length; i++) pos[i] = new SKPoint(x + (gx + i * 2) * cw, y + (cy + 0.85f) * ch);
+                    // 帯の描き分け: 偶数の列は、1 回目は帯の外だけ、3 回目は帯の中だけ
+                    float strip = !overlap || pass == 1 ? 0 : pass == 0 ? 1 : 2;
+                    int count = (cols - gx + 1) / 2;
+                    for (int i = 0; i < count; i++) pos[i] = new SKPoint(x + (gx + i * 2) * cw, y + (cy + 0.85f) * ch);
                     for (int k = 0; k < ramp.Length; k++)
                     {
                         if (ramp[k] == ' ') continue;
-                        using var blob = SKTextBlob.CreatePositioned(new string(ramp[k], pos.Length), font, pos);
+                        // 文字の並びは、文字を字形の番号にしてから並べる (SKTextBlob.CreatePositioned と同じ結果。
+                        // 文字列を作って字形を引くのを、描くたびにしない。設計書 22.89)
+                        using var builder = new SKTextBlobBuilder();
+                        var run = builder.AllocatePositionedRun(font, count);
+                        run.Glyphs.Fill(glyphIds[k]);
+                        pos.AsSpan(0, count).CopyTo(run.Positions);
+                        using var blob = builder.Build();
                         if (blob == null) continue;
-                        var kids = new SKRuntimeEffectChildren(glyphFx) { ["colors"] = colorShader, ["infos"] = infoShader, ["ownerX"] = oxShader };
-                        var u = new SKRuntimeEffectUniforms(glyphFx) { ["group"] = (float)gx, ["row"] = (float)cy, ["glyph"] = (float)k };
-                        using var shader = glyphFx.ToShader(u, kids, SKMatrix.CreateTranslation(x, y));
+                        var u = new SKRuntimeEffectUniforms(glyphFx) { ["group"] = (float)gx, ["row"] = (float)cy, ["glyph"] = (float)k, ["strip"] = strip };
+                        using var shader = glyphFx.ToShader(u, kids, local);
                         paint.Shader = shader;
                         c.DrawText(blob, 0, 0, paint);
                         paint.Shader = null;
                     }
-                    c.Restore();
                 }
         });
     }
