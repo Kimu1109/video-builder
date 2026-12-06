@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 動画のデコード・シーク・書き出し・プロキシ・音声を測る (設計書 22.90)。
 #
-#   tools/bench/media.sh [場面...]          場面: Playback Seek Export Proxy Audio (省略するとすべて)
+#   tools/bench/media.sh [場面...]          場面: Playback PacedPlayback Seek Export Proxy Audio (省略するとすべて)
 #
 # 環境変数:
 #   VIDEO_BUILDER_FFMPEG  FFmpeg 9 の共有ライブラリのフォルダ。なければ ~/.local/ffmpeg9/lib → ~/ffmpeg/lib の順に探す
@@ -29,7 +29,7 @@ export LD_LIBRARY_PATH="$VIDEO_BUILDER_FFMPEG${LD_LIBRARY_PATH:+:$LD_LIBRARY_PAT
 [ -x "$VIDEO_BUILDER_FFMPEG/../bin/ffmpeg" ] && export PATH="$(cd "$VIDEO_BUILDER_FFMPEG/../bin" && pwd):$PATH"
 
 scenes=("$@")
-[ ${#scenes[@]} -eq 0 ] && scenes=(Playback Seek Export Proxy Audio)
+[ ${#scenes[@]} -eq 0 ] && scenes=(Playback PacedPlayback Seek Export Proxy Audio)
 filter=$(printf 'FullyQualifiedName=VideoBuilder.Tests.MediaBenchmarks.%s|' "${scenes[@]}")
 filter=${filter%|}
 

@@ -184,6 +184,53 @@ public class MediaBenchmarks
         finally { RestoreDecoder(); }
     }
 
+    // ---------------- 再生 (時計に合わせて) ----------------
+
+    /// <summary>
+    /// 実際の再生と同じく、時計に合わせて次に描くフレームを決め、遅れたら飛ばして 8 秒 (240 フレーム) 再生する (プレビューの大きさ 960x540)。
+    /// 描けたフレームの数と、飛ばしたフレームの数・いちばん長く止まった時間 (前のフレームを描いてから次を描くまで) を出す。
+    /// </summary>
+    [Fact]
+    public void PacedPlayback()
+    {
+        if (!Ready()) return;
+        var assets = new[] { ("h264-1080p", Make(H264_1080)), ("h264-2160p", Make(H264_4K)), ("hevc10-1080p", Make(Hevc10_1080)) };
+        using var gpu = GpuContext.TryCreate(out _);
+        try
+        {
+            foreach (var (name, video) in assets)
+                foreach (var (render, decoder) in new[] { ("cpu", "sw"), ("gpu", "sw"), ("gpu", "hw") })
+                {
+                    if (render == "gpu" && gpu == null) continue;
+                    UseDecoder(decoder, video);
+                    var p = VideoProject(video, 960, 540, 300);
+                    using var engine = new RenderEngine(render == "gpu" ? gpu : null) { Draft = true, Lookahead = true };
+                    using var bmp = new SKBitmap(new SKImageInfo(960, 540, engine.ReadbackColorType, SKAlphaType.Premul));
+                    engine.RenderToBitmap(p, p.Root, 0, bmp);
+                    const int Total = 240;
+                    int drawn = 0, skipped = 0, last = -1;
+                    double longestGap = 0, previousEnd = 0;
+                    var clock = Stopwatch.StartNew();
+                    while (true)
+                    {
+                        int frame = (int)(clock.Elapsed.TotalSeconds * 30);
+                        if (frame >= Total) break;
+                        if (frame == last) { Thread.Sleep(1); continue; }
+                        if (last >= 0) skipped += frame - last - 1;
+                        engine.RenderToBitmap(p, p.Root, frame, bmp);
+                        double end = clock.Elapsed.TotalMilliseconds;
+                        if (last >= 0) longestGap = Math.Max(longestGap, end - previousEnd);
+                        previousEnd = end;
+                        last = frame;
+                        drawn++;
+                    }
+                    Report("paced", ("video", name), ("render", render), ("decode", decoder), ("drawn", drawn), ("skipped", skipped),
+                        ("longest_gap_ms", longestGap), ("decoder", engine.Media.DecoderSummary));
+                }
+        }
+        finally { RestoreDecoder(); }
+    }
+
     // ---------------- シーク ----------------
 
     /// <summary>
