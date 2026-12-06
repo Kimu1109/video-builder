@@ -255,6 +255,12 @@ public static partial class Effects
         // 明るい (薄い) 文字から暗い (詰まった) 文字の順
         private static readonly string[] Ramps = { " .:-=+*#%@", " ░▒▓█", " 1742356980" };
 
+        /// <summary>
+        /// 等幅の書体。フォントの検索 (fontconfig) は遅いので、一度探したものを使い回す (設計書 22.88。以前は毎フレーム探していた)。
+        /// </summary>
+        private static SKTypeface Face => _face ??= SKFontManager.Default.MatchFamily("DejaVu Sans Mono") ?? SKTypeface.FromFamilyName("monospace") ?? SKTypeface.Default;
+        private static SKTypeface? _face;
+
         public unsafe Sprite Apply(Sprite s, EffectArgs a)
         {
             float size = Math.Max(4, a.Track("size") / s.Scale);
@@ -265,8 +271,7 @@ public static partial class Effects
             if (a.Context.Gpu != null)
             {
                 int gc = Math.Max(1, (int)(s.Width / (size * 0.6f))), gr = Math.Max(1, (int)(s.Height / size));
-                var gface = SKFontManager.Default.MatchFamily("DejaVu Sans Mono") ?? SKTypeface.FromFamilyName("monospace") ?? SKTypeface.Default;
-                if (AsciiOnGpu(s, a, gc, gr, ramp, color, bg, gface) is { } onGpu) return onGpu;
+                if (AsciiOnGpu(s, a, gc, gr, ramp, color, bg, Face) is { } onGpu) return onGpu;
             }
             if (CopyPixels(s) is not { } copy) return s;
             int cols, rows;
@@ -297,7 +302,10 @@ public static partial class Effects
             }
             finally { PixelPool.Return(copy.Buffer, (long)copy.RowBytes * s.Height); }
             float cellW = s.Width / (float)cols, cellH = s.Height / (float)rows;
-            var face = SKFontManager.Default.MatchFamily("DejaVu Sans Mono") ?? SKTypeface.FromFamilyName("monospace") ?? SKTypeface.Default;
+            var face = Face;
+            // 1 文字ずつの文字列 (描くたびに作らない)
+            var glyphText = new string[ramp.Length];
+            for (int i = 0; i < ramp.Length; i++) glyphText[i] = ramp[i].ToString();
             return Redraw(s, a, 0, 0, 0, 0, (c, x, y) =>
             {
                 using var bgPaint = new SKPaint { Color = bg };
@@ -310,13 +318,19 @@ public static partial class Effects
                     using var keep = new SKPaint { BlendMode = SKBlendMode.DstIn };
                     PixelBlend.DrawImage(layer.Canvas, s.Image, x, y, keep);
                 }
-                for (int cy = 0; cy < rows; cy++)
+                // CPU 描画は横帯に分けて並列に描く (Redraw)。帯ごとに全部の行を描くと、帯の数だけ同じ文字を描くことになるので、
+                // 帯にかかる行だけを描く (文字は行の高さより少し大きいので、上下に 1 行ずつ余分に描く。設計書 22.88)
+                var clip = c.LocalClipBounds;
+                int firstRow = Math.Max(0, (int)MathF.Floor((clip.Top - y) / cellH) - 1);
+                int lastRow = Math.Min(rows - 1, (int)MathF.Ceiling((clip.Bottom - y) / cellH) + 1);
+                for (int cy = firstRow; cy <= lastRow; cy++)
                     for (int cx = 0; cx < cols; cx++)
                     {
                         var (chr, col) = cells[cy * cols + cx];
                         if (chr == ' ' || col.Alpha == 0) continue;
                         paint.Color = col;
-                        c.DrawText(chr.ToString(), x + cx * cellW, y + (cy + 0.85f) * cellH, font, paint);
+                        int gi = ramp.IndexOf(chr);
+                        c.DrawText(gi >= 0 ? glyphText[gi] : chr.ToString(), x + cx * cellW, y + (cy + 0.85f) * cellH, font, paint);
                     }
             });
         }
