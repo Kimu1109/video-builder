@@ -118,12 +118,20 @@ public class MediaBenchmarks
         return p;
     }
 
-    /// <summary>デコードの仕方: ソフトウェア / ハードウェア (自動・cuda・vaapi)。</summary>
-    private static void UseDecoder(string mode)
+    /// <summary>
+    /// デコードの仕方: ソフトウェア / ハードウェア (自動・cuda・vaapi)。warmUp の動画を一度開いて、GPU のデバイスを用意しておく
+    /// (アプリではデバイスを使い回すので、作る時間 (CUDA では 0.2〜2 秒) を計測に入れない)。
+    /// </summary>
+    private static void UseDecoder(string mode, string? warmUp = null)
     {
         HardwareDecoding.Mode = mode == "sw" ? HardwareDecodeMode.Off : HardwareDecodeMode.Auto;
         HardwareDecoding.PreferredDevice = mode is "cuda" or "vaapi" ? mode : null;
         HardwareDecoding.ResetDevices();
+        if (warmUp != null && mode != "sw")
+        {
+            using var reader = new VideoReader(warmUp);
+            reader.GetFrame(0);
+        }
     }
 
     private static void RestoreDecoder()
@@ -151,7 +159,7 @@ public class MediaBenchmarks
                 foreach (var (render, decoder) in new[] { ("cpu", "sw"), ("cpu", "hw"), ("gpu", "sw"), ("gpu", "hw"), ("gpu", "vaapi"), ("gpu", "cuda") })
                 {
                     if (render == "gpu" && gpu == null) { Report("playback", ("video", name), ("render", render), ("decode", decoder), ("error", gpuError ?? "GPU なし")); continue; }
-                    UseDecoder(decoder);
+                    UseDecoder(decoder, video);
                     var p = VideoProject(video, 960, 540, 300);
                     using var engine = new RenderEngine(render == "gpu" ? gpu : null) { Draft = true, Lookahead = true };
                     using var bmp = new SKBitmap(new SKImageInfo(960, 540, engine.ReadbackColorType, SKAlphaType.Premul));
@@ -193,7 +201,7 @@ public class MediaBenchmarks
                 foreach (var (render, decoder) in new[] { ("cpu", "sw"), ("gpu", "sw"), ("gpu", "hw") })
                 {
                     if (render == "gpu" && gpu == null) continue;
-                    UseDecoder(decoder);
+                    UseDecoder(decoder, video);
                     int length = (int)(MediaInfo.Probe(video)!.Duration * 30) - 2;
                     var p = VideoProject(video, 960, 540, length);
                     using var engine = new RenderEngine(render == "gpu" ? gpu : null) { Draft = true };
@@ -284,7 +292,7 @@ public class MediaBenchmarks
         {
             foreach (var decoder in new[] { "sw", "hw", "vaapi" })
             {
-                UseDecoder(decoder);
+                UseDecoder(decoder, video);
                 ProxyStore.Delete(video);
                 var folder = ProxyStore.PathFor(video)!;
                 var cpu0 = CpuTime();

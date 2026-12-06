@@ -345,6 +345,12 @@ public static class ProxyGenerator
         progress?.Report(1);
     }
 
+    /// <summary>縮小に使うスレッドの数 (1 なら以前と同じ 1 スレッド)。テストで変える。</summary>
+    internal static int ScaleThreads { get; set; } = Math.Clamp(Environment.ProcessorCount, 1, 8);
+
+    /// <summary>テスト用: 写し取りの段で、この数だけフレームを受け取ったら、写し取りに失敗したことにする (-1 なら失敗させない)。</summary>
+    internal static int TestTransferFailAfterFrames { get; set; } = -1;
+
     /// <summary>テスト用: ハードウェアでデコードしたことにして、この数だけフレームを送ったら失敗させる (ソフトウェアでのやり直しの確認)。</summary>
     internal static int TestHardwareFailAfterFrames { get; set; } = -1;
 
@@ -455,8 +461,9 @@ public static class ProxyGenerator
                 _hardware = true;
                 return true;
             }
-            // 区切りの頭に入れるフレームと持ち越すフレームを手元に置くので、GPU 上のフレームを少し多めに用意させる
-            var ctx = HardwareDecoding.Open(_codec, _ist, out var format, out _, out _, extraFrames: 4);
+            // 区切りの頭に入れるフレームと持ち越すフレームを手元に置き、写し取りの段も GPU 上のフレームを持つので、
+            // GPU 上のフレームを多めに用意させる
+            var ctx = HardwareDecoding.Open(_codec, _ist, out var format, out _, out _, extraFrames: 4 + TransferDepth + 1);
             if (ctx == null) return false;
             _dec = ctx;
             _hardware = true;
@@ -480,13 +487,26 @@ public static class ProxyGenerator
             Report();
 
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(_cancel);
+            // デコード (このスレッド) → GPU からメモリへの写し取り → 縮小・エンコード・書き込み の 3 段を、待ち行列でつないで同時に進める。
+            // 写し取りは、以前はデコードと同じスレッドで順に行っていて、ハードウェアのデコードではそこが律速だった (設計書 22.91)
             var queue = new BlockingCollection<Item>(8);
+            var toTransfer = new BlockingCollection<Item>(TransferDepth);
             Exception? writeError = null;
             var writer = Task.Run(() =>
             {
                 try { using var w = new SegmentWriter(this); w.Consume(queue); }
                 catch (Exception ex) { writeError = ex; stop.Cancel(); }
                 finally { foreach (var item in queue.GetConsumingEnumerable()) FreeItem(item); }
+            });
+            var transfer = Task.Run(() =>
+            {
+                try { TransferLoop(toTransfer, queue); }
+                catch (Exception ex) { writeError ??= ex; stop.Cancel(); }
+                finally
+                {
+                    foreach (var item in toTransfer.GetConsumingEnumerable()) FreeItem(item);
+                    queue.CompleteAdding();
+                }
             });
 
             try
@@ -496,7 +516,7 @@ public static class ProxyGenerator
                 {
                     stop.Token.ThrowIfCancellationRequested();
                     int k = PickNext(last);
-                    if (!ProduceSegmentWithFallback(k, queue, stop.Token)) break;
+                    if (!ProduceSegmentWithFallback(k, toTransfer, stop.Token)) break;
                     _done[k] = true; _doneCount++;
                     last = k;
                 }
@@ -504,8 +524,10 @@ public static class ProxyGenerator
             catch (OperationCanceledException) when (writeError != null) { /* 書き込み側の失敗は下で投げる */ }
             finally
             {
-                queue.CompleteAdding();
+                toTransfer.CompleteAdding();
+                transfer.Wait();
                 writer.Wait();
+                toTransfer.Dispose();
                 queue.Dispose();
             }
             if (writeError != null) throw writeError;
@@ -569,7 +591,9 @@ public static class ProxyGenerator
             }
             _fresh = false;
             _positionedFor = -1;
-            queue.Add(new Item(ItemKind.Begin, k), token);
+            // 何回目の作成か (写し取りの失敗の印を、作り直したあとの区切りと取り違えないように、Begin に付けて渡す)
+            int attempt = ++_attempt;
+            queue.Add(new Item(ItemKind.Begin, k, attempt), token);
             long lastSent = long.MinValue;
             bool started = false;
 
@@ -578,7 +602,8 @@ public static class ProxyGenerator
                 long pts = f->best_effort_timestamp;
                 if (pts <= lastSent) return;   // 時刻が戻るフレーム (壊れた素材など) は書けないので飛ばす
                 lastSent = pts;
-                queue.Add(new Item(ItemKind.Frame, k, (IntPtr)ToSoftware(f)), token);
+                if (_failedAttempt == attempt) throw new HardwareFailed(_transferError ?? "GPU からフレームを写せません");
+                queue.Add(new Item(ItemKind.Frame, k, (IntPtr)ToTransfer(f)), token);
                 if (_duration > 0)
                 {
                     double segStart = k * ProxyStore.SegmentSeconds, segLen = Math.Min(ProxyStore.SegmentSeconds, _duration - segStart);
@@ -629,6 +654,9 @@ public static class ProxyGenerator
             }
             Start();
             queue.Add(new Item(ItemKind.End, k), token);
+            // 写し取りの段がこの区切りを最後まで写せたかを待つ (写せなかったら、ソフトウェアのデコードで作り直す)
+            _segmentChecked.Wait(token);
+            if (_segmentTransferFailed) throw new HardwareFailed(_transferError ?? "GPU からフレームを写せません");
             _segmentProgress = 0;
             return true;
         }
@@ -680,8 +708,8 @@ public static class ProxyGenerator
             }
         }
 
-        /// <summary>書き込む側へ渡すフレームを作る (GPU 上のフレームはメモリへ写す)。受け取った側が av_frame_free する。</summary>
-        private AVFrame* ToSoftware(AVFrame* f)
+        /// <summary>写し取りの段へ渡すフレーム (GPU 上のフレームなら、その参照)。受け取った側が av_frame_free する。</summary>
+        private AVFrame* ToTransfer(AVFrame* f)
         {
             if (_hardware && TestHardwareFailAfterFrames >= 0 && _sentFrames >= TestHardwareFailAfterFrames)
             {
@@ -689,20 +717,74 @@ public static class ProxyGenerator
                 throw new HardwareFailed("テスト用の失敗");
             }
             _sentFrames++;
-            if (_hardware && _hwFormat != AVPixelFormat.AV_PIX_FMT_NONE && (AVPixelFormat)f->format == _hwFormat)
-            {
-                var sw = ffmpeg.av_frame_alloc();
-                int ret = ffmpeg.av_hwframe_transfer_data(sw, f, 0);
-                if (ret < 0)
-                {
-                    ffmpeg.av_frame_free(&sw);
-                    throw new HardwareFailed("GPU からフレームを写せません: " + FFmpegLoader.ErrorText(ret));
-                }
-                ffmpeg.av_frame_copy_props(sw, f);
-                sw->best_effort_timestamp = f->best_effort_timestamp;
-                return sw;
-            }
             return ffmpeg.av_frame_clone(f);
+        }
+
+        // ---- 写し取りの段 ----
+
+        /// <summary>写し取りの段の待ち行列の長さ。GPU 上のフレームをこの数 + 1 (写している途中) だけ長く持つ。</summary>
+        private const int TransferDepth = 2;
+
+        private int _transferredFrames;
+
+        /// <summary>区切りを作り始めた回数 (デコードの側だけが使う)。</summary>
+        private int _attempt;
+        /// <summary>写し取りに失敗した作成の番号 (デコードの側は、今の番号ならソフトウェアに切り替える)。</summary>
+        private volatile int _failedAttempt = -1;
+        private volatile string? _transferError;
+        /// <summary>区切りの終わり (End) を写し取りの段が受け取るたびに 1 つ増える。_segmentTransferFailed はその区切りが失敗したか。</summary>
+        private readonly SemaphoreSlim _segmentChecked = new(0);
+        private volatile bool _segmentTransferFailed;
+
+        /// <summary>
+        /// デコードの側から受け取ったものを、順番を変えずに書き込む側へ渡す。GPU 上のフレームはメモリへ写してから渡す。
+        /// 写せなかったら、その区切りの残りのフレームを捨て、区切りの終わりを中止 (Abort) にして渡す (途中までのファイルを残さない)。
+        /// </summary>
+        private void TransferLoop(BlockingCollection<Item> input, BlockingCollection<Item> output)
+        {
+            bool failed = false;
+            int attempt = -1;
+            foreach (var item in input.GetConsumingEnumerable())
+            {
+                switch (item.Kind)
+                {
+                    case ItemKind.Begin:
+                        failed = false;
+                        attempt = (int)item.Frame;
+                        output.Add(item with { Frame = IntPtr.Zero });
+                        break;
+                    case ItemKind.Frame:
+                        if (failed) { FreeItem(item); break; }
+                        var f = item.FramePtr;
+                        bool testFail = TestTransferFailAfterFrames >= 0 && _transferredFrames++ >= TestTransferFailAfterFrames;
+                        if (testFail) TestTransferFailAfterFrames = -1;
+                        if (f->hw_frames_ctx == null && !testFail) { output.Add(item); break; }
+                        var sw = ffmpeg.av_frame_alloc();
+                        int ret = testFail ? ffmpeg.AVERROR(5) : ffmpeg.av_hwframe_transfer_data(sw, f, 0);
+                        if (ret < 0)
+                        {
+                            ffmpeg.av_frame_free(&sw);
+                            FreeItem(item);
+                            failed = true;
+                            _transferError = "GPU からフレームを写せません: " + FFmpegLoader.ErrorText(ret);
+                            _failedAttempt = attempt;
+                            break;
+                        }
+                        ffmpeg.av_frame_copy_props(sw, f);
+                        sw->best_effort_timestamp = f->best_effort_timestamp;
+                        FreeItem(item);
+                        output.Add(new Item(ItemKind.Frame, item.Segment, (IntPtr)sw));
+                        break;
+                    case ItemKind.End:
+                        output.Add(failed ? new Item(ItemKind.Abort, item.Segment) : item);
+                        _segmentTransferFailed = failed;
+                        _segmentChecked.Release();
+                        break;
+                    default:
+                        output.Add(item);
+                        break;
+                }
+            }
         }
 
         private void Report()
@@ -728,6 +810,8 @@ public static class ProxyGenerator
             private AVCodecContext* _enc;
             private AVStream* _ost;
             private SwsContext* _sws;
+            private bool _swsThreaded;
+            private (int W, int H, AVPixelFormat Format) _swsSource;
             private AVFrame* _scaled;
             private AVPacket* _outPkt;
             private string? _part;
@@ -795,11 +879,21 @@ public static class ProxyGenerator
             private void WriteFrame(AVFrame* f)
             {
                 if (_enc == null) return;
-                _sws = ffmpeg.sws_getCachedContext(_sws, f->width, f->height, (AVPixelFormat)f->format, job._w, job._h,
-                    _enc->pix_fmt, (int)SwsFlags.SWS_BILINEAR, null, null, null);
-                if (_sws == null) throw new InvalidOperationException("縮小の準備に失敗");
+                // 縮小は、書き出しの色変換と同じく、FFmpeg の中で画面を帯に分けて複数スレッドで行う (設計書 22.91)。
+                // 以前は 1 スレッドで、1440p → 720p で 1 フレーム約 2.4 ms かかり、ソフトウェアのデコードのときはここが律速だった。
+                // 結果は 1 スレッドのときとまったく同じ
+                var source = (f->width, f->height, (AVPixelFormat)f->format);
+                if (_sws == null || _swsSource != source)
+                {
+                    if (_sws != null) { ffmpeg.sws_freeContext(_sws); _sws = null; }
+                    _sws = MediaWriter.CreateScaler(f->width, f->height, (AVPixelFormat)f->format, job._w, job._h, _enc->pix_fmt,
+                        (int)SwsFlags.SWS_BILINEAR, ScaleThreads, out _swsThreaded);
+                    if (_sws == null) throw new InvalidOperationException("縮小の準備に失敗");
+                    _swsSource = source;
+                }
                 FFmpegLoader.Check(ffmpeg.av_frame_make_writable(_scaled), "フレームを書き込めません");
-                ffmpeg.sws_scale(_sws, f->data, f->linesize, 0, f->height, _scaled->data, _scaled->linesize);
+                if (_swsThreaded) FFmpegLoader.Check(ffmpeg.sws_scale_frame(_sws, _scaled, f), "縮小に失敗");
+                else ffmpeg.sws_scale(_sws, f->data, f->linesize, 0, f->height, _scaled->data, _scaled->linesize);
                 // 元の動画の最初の時刻を 0 にそろえる (VideoReader も最初の時刻を引いて扱う)
                 _scaled->pts = f->best_effort_timestamp - job._startPts;
                 // 画質 (量子化の細かさ) はフレームごとに渡す。渡さないと 0 (= いちばん細かい) として扱われ、ファイルが大きくなる
@@ -867,6 +961,7 @@ public static class ProxyGenerator
 
         public void Dispose()
         {
+            _segmentChecked.Dispose();
             FreeHeld();
             if (_frame != null) { var f = _frame; ffmpeg.av_frame_free(&f); _frame = null; }
             if (_pkt != null) { var p = _pkt; ffmpeg.av_packet_free(&p); _pkt = null; }
