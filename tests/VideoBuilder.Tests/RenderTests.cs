@@ -1125,6 +1125,108 @@ public class OptimizationTests
         Same(9);
     }
 
+    // ---- オブジェクトが多いときの 1 フレームの手間 (設計書 22.84) ----
+
+    [Fact]
+    public void Bounds_are_reused_until_the_range_or_key_frames_change()
+    {
+        var o = ObjectFactory.Create(EffectRegistry.Shape, 0, 0, 60);
+        o.Start = 10; o.End = 50;
+        var a = o.Bounds;
+        Assert.Equal(new[] { 10, 50 }, a);
+        Assert.Same(a, o.Bounds);
+        o.KeyFrames.Add(30);
+        var b = o.Bounds;
+        Assert.Equal(new[] { 10, 30, 50 }, b);
+        Assert.Same(b, o.Bounds);
+        o.KeyFrames[0] = 25;
+        Assert.Equal(new[] { 10, 25, 50 }, o.Bounds);
+        o.End = 60;
+        Assert.Equal(new[] { 10, 25, 60 }, o.Bounds);
+        o.Start = 5;
+        Assert.Equal(new[] { 5, 25, 60 }, o.Bounds);
+        o.KeyFrames.Clear();
+        Assert.Equal(new[] { 5, 60 }, o.Bounds);
+        // 複製は自分の配列を持つ
+        var c = o.Clone();
+        c.End = 70;
+        Assert.Equal(new[] { 5, 60 }, o.Bounds);
+        Assert.Equal(new[] { 5, 70 }, c.Bounds);
+    }
+
+    /// <summary>
+    /// 図形・テキストのキャッシュのキーは、入力が変わらない間は作り直さない。入力が変われば作り直し、
+    /// どの場合も毎回作り直したエンジンと同じ絵になる。
+    /// </summary>
+    [Fact]
+    public void Source_keys_are_built_only_when_the_inputs_change()
+    {
+        var p = Small();
+        var shape = ObjectFactory.Create(EffectRegistry.Shape, 0, 0, 60);
+        var x = shape.Draw!.Tracks["x"]; x.Mode = MovementMode.Linear; x.Values[0] = -100; x.Values[1] = 100;
+        var text = ObjectFactory.Create(EffectRegistry.Text, 1, 0, 60);
+        text.Main.Values["text"] = "あいう";
+        p.Root.Objects.Add(shape);
+        p.Root.Objects.Add(text);
+
+        using var engine = new RenderEngine();
+        using var bmp = new SKBitmap(new SKImageInfo(320, 240, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var expected = new SKBitmap(bmp.Info);
+        void Same(int frame)
+        {
+            using var fresh = new RenderEngine();
+            fresh.RenderToBitmap(p, p.Root, frame, expected);
+            Assert.Equal(expected.Bytes, bmp.Bytes);
+        }
+
+        for (int f = 0; f < 10; f++) engine.RenderToBitmap(p, p.Root, f, bmp);
+        Assert.Equal(2L, engine.SourceKeysBuilt);   // 動いているだけなら、図形とテキストで 1 回ずつ
+        Same(9);
+
+        shape.Main.Tracks["size"] = new AnimatedValue(77);
+        engine.RenderToBitmap(p, p.Root, 9, bmp);
+        Assert.Equal(3L, engine.SourceKeysBuilt);
+        Same(9);
+        shape.Main.Values["color"] = "#ff0000";
+        shape.Main.Tracks["corner"] = new AnimatedValue(20);   // 図形の見た目 (ShapeStyle) の値
+        engine.RenderToBitmap(p, p.Root, 9, bmp);
+        Assert.Equal(4L, engine.SourceKeysBuilt);
+        Same(9);
+        text.Main.Values["text"] = "かきく";
+        engine.RenderToBitmap(p, p.Root, 9, bmp);
+        Assert.Equal(5L, engine.SourceKeysBuilt);
+        Same(9);
+
+        // 大きさが動いている間は毎フレーム作る
+        var size = shape.Main.Tracks["size"]; size.Mode = MovementMode.Linear; size.Values = new() { 20, 120 };
+        long before = engine.SourceKeysBuilt;
+        for (int f = 10; f < 15; f++) engine.RenderToBitmap(p, p.Root, f, bmp);
+        Assert.Equal(before + 5, engine.SourceKeysBuilt);
+        Same(14);
+    }
+
+    /// <summary>オブジェクト 2000 個 (どのフレームにも 100 個) の 1 フレームの時間とメモリの確保を出す (確かめるのは描けることだけ)。</summary>
+    [Fact]
+    public void Report_many_objects_frame_time()
+    {
+        var p = new Project(); p.Settings.Width = 640; p.Settings.Height = 360;
+        for (int i = 0; i < 2000; i++)
+        {
+            int layer = i % 100, slot = i / 100;
+            var o = ObjectFactory.Create(EffectRegistry.Shape, layer, slot * 30, slot * 30 + 29);
+            o.Main.Tracks["size"] = new AnimatedValue(10);
+            var x = o.Draw!.Tracks["x"]; x.Mode = MovementMode.Linear; x.Values[0] = -300; x.Values[1] = 300;
+            p.Root.Objects.Add(o);
+        }
+        using var engine = new RenderEngine();
+        using var bmp = new SKBitmap(new SKImageInfo(640, 360, SKColorType.Bgra8888, SKAlphaType.Premul));
+        for (int f = 0; f < 200; f++) engine.RenderToBitmap(p, p.Root, f, bmp);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long a0 = GC.GetAllocatedBytesForCurrentThread();
+        for (int f = 0; f < 600; f++) engine.RenderToBitmap(p, p.Root, f, bmp);
+        Console.WriteLine($"BENCH many objects: {sw.Elapsed.TotalMilliseconds / 600:F3} ms/frame, {(GC.GetAllocatedBytesForCurrentThread() - a0) / 600 / 1024} KB/frame");
+    }
+
     [Fact]
     public void Filter_cache_keeps_working_with_many_objects_on_screen()
     {

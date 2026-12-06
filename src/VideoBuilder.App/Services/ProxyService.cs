@@ -64,7 +64,11 @@ public sealed class ProxyService
         // 順番待ちの中に、現在位置に置いてある動画があれば先に作る
         if (_queue.Count > 1)
         {
-            var here = _queue.FirstOrDefault(path => scene.ObjectsAt(frame).Any(o => o.Effects.Count > 0 && o.Main.GetString("file") == path));
+            // 現在位置にあるファイルを先に 1 回だけ集める (以前は順番待ちの 1 本ごとに、シーン全体を調べて並べ替えていた。設計書 22.84)
+            var filesHere = new HashSet<string>();
+            foreach (var o in scene.Objects)
+                if (o.Contains(frame) && o.Effects.Count > 0) filesHere.Add(o.Main.GetString("file"));
+            var here = _queue.FirstOrDefault(filesHere.Contains);
             if (here != null && _queue.Peek() != here)
             {
                 var rest = _queue.Where(p => p != here).ToList();

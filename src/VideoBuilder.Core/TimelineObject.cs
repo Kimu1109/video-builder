@@ -30,18 +30,32 @@ public sealed class TimelineObject
     [JsonIgnore] public EffectDefinition Definition => Effects[0].Definition;
 
     /// <summary>区間境界 (開始, 中間点..., 終了)。</summary>
+    /// <remarks>
+    /// 描画ではオブジェクトごとに何度も読むので、作った配列を覚えておき、開始・中間点・終了が同じなら同じ配列を返す
+    /// (設計書 22.84)。返した配列は書き換えないこと。
+    /// </remarks>
     [JsonIgnore]
     public int[] Bounds
     {
         get
         {
-            var b = new int[KeyFrames.Count + 2];
+            var b = _bounds;
+            int n = KeyFrames.Count;
+            if (b != null && b.Length == n + 2 && b[0] == Start && b[^1] == End)
+            {
+                int i = 0;
+                while (i < n && b[i + 1] == KeyFrames[i]) i++;
+                if (i == n) return b;
+            }
+            b = new int[n + 2];
             b[0] = Start;
-            for (int i = 0; i < KeyFrames.Count; i++) b[i + 1] = KeyFrames[i];
+            for (int i = 0; i < n; i++) b[i + 1] = KeyFrames[i];
             b[^1] = End;
+            _bounds = b;
             return b;
         }
     }
+    private int[]? _bounds;
 
     public Effect? FindEffect(string definitionId) => Effects.FirstOrDefault(e => e.DefinitionId == definitionId);
 

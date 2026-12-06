@@ -353,6 +353,12 @@ public sealed class RenderEngine : IDisposable
                         // トラックマット: マットのレイヤーのオブジェクトを別に描いておき、その形 (明るさ) で切り抜く
                         using var matte = TrackMatteOf(ctx, scene, obj, bounds, frame, surface, depth);
                         if (matte != null) FlushDeferred(canvas, deferred, cameras, W, H, depth == 0 ? LastQuads : null, target, ctx, depth, surface);
+                        // ふつうは今の時刻に 1 回だけ描く (時刻ごとの並びを作らない)
+                        if (!HasTimeCopies(obj))
+                        {
+                            DrawVideoObject(ctx, obj, frame, 1, matte);
+                            break;
+                        }
                         // コマ落とし・残像: 別の時刻のオブジェクトも描く (古いものから)
                         foreach (var (of, fade, copy) in ObjectFrames(obj, bounds, frame))
                         {
@@ -450,6 +456,14 @@ public sealed class RenderEngine : IDisposable
     /// オブジェクトを描く時刻 (と不透明度・残像の番号) の並び。普通は今のフレーム 1 つ。
     /// コマ落としがあれば、何フレームかごとの時刻に止める。残像があれば、間隔ずつ前の時刻を薄くして先に描く。
     /// </summary>
+    /// <summary>コマ落とし・残像が付いているか。</summary>
+    private static bool HasTimeCopies(TimelineObject obj)
+    {
+        foreach (var e in obj.Effects)
+            if (e.Enabled && e.DefinitionId is "filter.strobe" or "filter.trail") return true;
+        return false;
+    }
+
     private static List<(int Frame, float Fade, int Copy)> ObjectFrames(TimelineObject obj, int[] bounds, int frame)
     {
         var result = new List<(int, float, int)>();
@@ -488,12 +502,18 @@ public sealed class RenderEngine : IDisposable
     /// </summary>
     private SKImage? TrackMatteOf(RenderContext ctx, Scene scene, TimelineObject obj, int[] bounds, int frame, SKSurface surface, int depth)
     {
-        var tm = obj.Effects.FirstOrDefault(e => e.Enabled && e.DefinitionId == "filter.trackmatte");
+        // 映像のオブジェクトごとに毎フレーム呼ぶので、ラムダ (の入れ物) を使わずに探す (設計書 22.84)
+        Effect? tm = null;
+        foreach (var e in obj.Effects)
+            if (e.Enabled && e.DefinitionId == "filter.trackmatte") { tm = e; break; }
         if (tm == null || depth >= MaxSceneDepth) return null;
         int n = (int)Math.Round(tm.Eval("layer", bounds, frame));
         int layer = n <= 0 ? obj.Layer - 1 : n - 1;
         if (layer < 0 || layer == obj.Layer) return null;
-        var matteObj = scene.ObjectsAt(frame).FirstOrDefault(o => o.Layer == layer && o.Enabled);
+        // 同じレイヤーのオブジェクトは時間が重ならないので、今のフレームにいるものは 1 つだけ
+        TimelineObject? matteObj = null;
+        foreach (var o in scene.Objects)
+            if (o.Layer == layer && o.Enabled && o.Contains(frame)) { matteObj = o; break; }
         if (matteObj == null) return null;
         var size = surface.Canvas.DeviceClipBounds;
         using var ms = ctx.CreateSurface(size.Width, size.Height);
@@ -810,7 +830,8 @@ public sealed class RenderEngine : IDisposable
         // 画面上で絵が占める範囲を求める
         var rect = SKRect.Create(-sprite.Cx, -sprite.Cy, sprite.Width, sprite.Height);
         float minY = float.MaxValue, maxY = float.MinValue, minX = float.MaxValue, maxX = float.MinValue;
-        foreach (var corner in new[] { new SKPoint(rect.Left, rect.Top), new SKPoint(rect.Right, rect.Top), new SKPoint(rect.Right, rect.Bottom), new SKPoint(rect.Left, rect.Bottom) })
+        Span<SKPoint> corners = stackalloc SKPoint[] { new(rect.Left, rect.Top), new(rect.Right, rect.Top), new(rect.Right, rect.Bottom), new(rect.Left, rect.Bottom) };
+        foreach (var corner in corners)
         {
             // 遠近のある変換でカメラの後ろに回る角があると範囲を求められないので、通常の描画に任せる
             float w = total.Persp0 * corner.X + total.Persp1 * corner.Y + total.Persp2;
@@ -823,7 +844,17 @@ public sealed class RenderEngine : IDisposable
         float visibleWidth = Math.Min(maxX, W) - Math.Max(minX, 0);
         if (y1 - y0 < 64 || visibleWidth <= 0 || (long)(y1 - y0) * (long)visibleWidth < ParallelDrawPixels) return false;
 
-        int bands = Math.Min(cores, (y1 - y0) / 32);
+        DrawBands(target, sprite, paint, total, y0, y1, Math.Min(cores, (y1 - y0) / 32));
+        return true;
+    }
+
+    /// <summary>
+    /// DrawSpriteParallel の、帯に分けて描くところ。ラムダが使う値の入れ物は、ここに来たときだけ作る
+    /// (分けずに描くときにも作らないように、別の関数にした。設計書 22.84)。
+    /// </summary>
+    private static void DrawBands(SKPixmap target, Sprite sprite, SKPaint paint, SKMatrix total, int y0, int y1, int bands)
+    {
+        int W = target.Width;
         IntPtr pixels = target.GetPixels();
         int rowBytes = target.RowBytes;
         var image = sprite.Image;
@@ -839,7 +870,6 @@ public sealed class RenderEngine : IDisposable
             c.DrawImage(image, left, top, paint);
             c.Flush();
         });
-        return true;
     }
 
     /// <summary>
@@ -1278,41 +1308,23 @@ public sealed class RenderEngine : IDisposable
                 bool bold = main.GetBool("bold"), italic = main.GetBool("italic");
                 int align = main.GetInt("align");
                 var decor = new Generators.TextDecor(main.GetBool("vertical"), main.GetBool("underline"), main.GetBool("strike"));
-                string key = $"T|{text}|{font}|{Generators.F(size)}|{color}|{bold}|{italic}|{align}|{Generators.F(sp)}|{Generators.F(ld)}|{decor.Key}";
+                var inputs = new TextInputs(text, font, size, color, bold, italic, align, sp, ld, decor);
+                string key = KeyOf(_textKeys, obj, inputs, static i =>
+                    $"T|{i.Text}|{i.Font}|{Generators.F(i.Size)}|{i.Color}|{i.Bold}|{i.Italic}|{i.Align}|{Generators.F(i.Spacing)}|{Generators.F(i.Leading)}|{i.Decor.Key}");
                 if (!IsTextAnimated(main) || text.Length == 0)
-                    return Cached(key, () => Generators.RenderText(text, font, size, ParseColor(color), bold, italic, align, sp, ld, null, decor));
-                // テキストアニメーション: 動いている間は毎フレーム描く。動いていない間 (出終わってから消え始めるまで) は同じ絵を使い回す
-                double t = p.FrameToSeconds(frame - obj.Start);
-                var plan = TextAnimation.Make(main, bounds, obj.Start, text, t, p.FrameToSeconds(obj.Length), size, ParseColor(color));
-                if (plan.DoneKey != null)
-                    return Cached($"{key}|{plan.DoneKey}", () => Generators.RenderText(plan.Text, font, size, ParseColor(color), bold, italic, align, sp, ld, plan.Style, decor));
-                var img = Generators.RenderText(plan.Text, font, size, ParseColor(color), bold, italic, align, sp, ld, plan.Style, decor);
-                return img == null ? null : ctx.Own(img);
+                    return Cached(key, inputs, static i => Generators.RenderText(i.Text, i.Font, i.Size, ParseColor(i.Color), i.Bold, i.Italic, i.Align, i.Spacing, i.Leading, null, i.Decor));
+                return AnimatedText(ctx, obj, bounds, frame, key, inputs);
             }
             case EffectRegistry.Shape:
             {
-                int type = main.GetInt("type");
                 float size = (float)main.Eval("size", bounds, frame), aspect = (float)main.Eval("aspect", bounds, frame), line = (float)main.Eval("line", bounds, frame);
-                string color = main.GetString("color");
-                var style = ShapeStyle.From(main, bounds, frame);
-                string key = $"S|{type}|{Generators.F(size)}|{Generators.F(aspect)}|{Generators.F(line)}|{color}|{p.Settings.Width}x{p.Settings.Height}|{style.Key()}";
-                return Cached(key, () => Generators.RenderShape(type, size, aspect, line, ParseColor(color), p.Settings.Width, p.Settings.Height, style));
+                var inputs = new ShapeInputs(main.GetInt("type"), size, aspect, line, main.GetString("color"), p.Settings.Width, p.Settings.Height, ShapeStyle.From(main, bounds, frame));
+                string key = KeyOf(_shapeKeys, obj, inputs, static i =>
+                    $"S|{i.Type}|{Generators.F(i.Size)}|{Generators.F(i.Aspect)}|{Generators.F(i.Line)}|{i.Color}|{i.Width}x{i.Height}|{i.Style.Key()}");
+                return Cached(key, inputs, static i => Generators.RenderShape(i.Type, i.Size, i.Aspect, i.Line, ParseColor(i.Color), i.Width, i.Height, i.Style));
             }
             case EffectRegistry.Vector:
-            {
-                string file = main.GetString("file");
-                float size = (float)main.Eval("size", bounds, frame);
-                var palette = VectorColors.PaletteOfFile(file);
-                var hidden = VectorFiles.ParseIds(main.GetString("hide"));
-                var info = palette.Count == 0 && hidden.Count == 0 ? _vectors.Get(file) : _vectors.Get(file, VectorColors.MapFor(main, palette), hidden);
-                if (info == null) return null;
-                if (!info.Animated)
-                    return Cached($"V|{file}|{info.Version}|{Generators.F(size)}", () => _vectors.Render(info, size, 0));
-                _sourceAnimated = true;
-                double t = SourceTime(p, obj, bounds, frame);
-                double at = main.GetBool("loop") ? t % Math.Max(1e-6, info.Duration) : Math.Min(t, info.Duration);
-                return AnimatedVector(obj, depth, info, size, at);
-            }
+                return VectorSource(p, obj, bounds, frame, depth);
             case EffectRegistry.SceneRef:
             {
                 if (depth >= MaxSceneDepth) return null;
@@ -1322,7 +1334,78 @@ public sealed class RenderEngine : IDisposable
                 return RenderSceneRef(ctx, obj, scene, inner, depth);
             }
         }
-        // プラグインが追加したメディアオブジェクト
+        return PluginSource(ctx, obj, bounds);
+    }
+
+    /// <summary>ベクター画像 (SVG・Lottie)。ラムダの入れ物をほかの種類で作らないように、別の関数にした (設計書 22.84)。</summary>
+    private SKImage? VectorSource(Project p, TimelineObject obj, int[] bounds, int frame, int depth)
+    {
+        var main = obj.Main;
+        string file = main.GetString("file");
+        float size = (float)main.Eval("size", bounds, frame);
+        var palette = VectorColors.PaletteOfFile(file);
+        var hidden = VectorFiles.ParseIds(main.GetString("hide"));
+        var info = palette.Count == 0 && hidden.Count == 0 ? _vectors.Get(file) : _vectors.Get(file, VectorColors.MapFor(main, palette), hidden);
+        if (info == null) return null;
+        if (!info.Animated)
+            return Cached($"V|{file}|{info.Version}|{Generators.F(size)}", () => _vectors.Render(info, size, 0));
+        _sourceAnimated = true;
+        double t = SourceTime(p, obj, bounds, frame);
+        double at = main.GetBool("loop") ? t % Math.Max(1e-6, info.Duration) : Math.Min(t, info.Duration);
+        return AnimatedVector(obj, depth, info, size, at);
+    }
+
+    /// <summary>テキストアニメーション: 動いている間は毎フレーム描く。動いていない間 (出終わってから消え始めるまで) は同じ絵を使い回す。</summary>
+    private SKImage? AnimatedText(RenderContext ctx, TimelineObject obj, int[] bounds, int frame, string key, TextInputs i)
+    {
+        var p = ctx.Project;
+        double t = p.FrameToSeconds(frame - obj.Start);
+        var plan = TextAnimation.Make(obj.Main, bounds, obj.Start, i.Text, t, p.FrameToSeconds(obj.Length), i.Size, ParseColor(i.Color));
+        if (plan.DoneKey != null)
+            return Cached($"{key}|{plan.DoneKey}", () => Generators.RenderText(plan.Text, i.Font, i.Size, ParseColor(i.Color), i.Bold, i.Italic, i.Align, i.Spacing, i.Leading, plan.Style, i.Decor));
+        var img = Generators.RenderText(plan.Text, i.Font, i.Size, ParseColor(i.Color), i.Bold, i.Italic, i.Align, i.Spacing, i.Leading, plan.Style, i.Decor);
+        return img == null ? null : ctx.Own(img);
+    }
+
+    // ---- 作った絵のキャッシュのキー (設計書 22.84) ----
+    // テキスト・図形の絵は、パラメータをつないだ文字列をキーにしてキャッシュする。以前は毎フレーム、オブジェクトごとに
+    // その文字列を作っていた (図形は 26 個の値を箱に入れて文字にする)。オブジェクトごとに前の入力と文字列を覚えておき、
+    // 入力が同じなら文字列を作らずに前のものを使う。覚えたものはオブジェクトの実体に付け、実体が要らなくなれば一緒に消える
+
+    private readonly record struct TextInputs(string Text, string Font, float Size, string Color, bool Bold, bool Italic, int Align,
+        float Spacing, float Leading, Generators.TextDecor Decor);
+    private readonly record struct ShapeInputs(int Type, float Size, float Aspect, float Line, string Color, int Width, int Height, ShapeStyle Style);
+
+    private sealed class KeyMemo<T> where T : struct, IEquatable<T>
+    {
+        public T Inputs;
+        public string Key = "";
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TimelineObject, KeyMemo<TextInputs>> _textKeys = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TimelineObject, KeyMemo<ShapeInputs>> _shapeKeys = new();
+
+    /// <summary>キーを作った回数 (テスト用)。</summary>
+    internal long SourceKeysBuilt { get; private set; }
+
+    private string KeyOf<T>(System.Runtime.CompilerServices.ConditionalWeakTable<TimelineObject, KeyMemo<T>> table, TimelineObject obj, T inputs, Func<T, string> make)
+        where T : struct, IEquatable<T>
+    {
+        if (table.TryGetValue(obj, out var memo))
+        {
+            if (memo.Inputs.Equals(inputs)) return memo.Key;
+        }
+        else table.Add(obj, memo = new KeyMemo<T>());
+        SourceKeysBuilt++;
+        memo.Inputs = inputs;
+        memo.Key = make(inputs);
+        return memo.Key;
+    }
+
+    /// <summary>プラグインが追加したメディアオブジェクト。</summary>
+    private SKImage? PluginSource(RenderContext ctx, TimelineObject obj, int[] bounds)
+    {
+        var main = obj.Main;
         var source = Effects.FindSource(main.DefinitionId);
         if (source == null) return null;
         var sourceArgs = new EffectArgs { Effect = main, Object = obj, Bounds = bounds, Context = ctx };
@@ -1544,6 +1627,16 @@ public sealed class RenderEngine : IDisposable
     }
 
     private static SKColor ParseColor(string s) => SKColor.TryParse(s, out var c) ? c : SKColors.White;
+
+    /// <summary>Cached と同じ。作り方に state を渡す (キャッシュにあるときに、ラムダの入れ物を作らない)。</summary>
+    private SKImage? Cached<TState>(string key, TState state, Func<TState, SKImage?> create)
+    {
+        _tick++;
+        if (_generated.TryGetValue(key, out var img)) { _generatedUse[key] = _tick; return img; }
+        return CachedMiss(key, state, create);
+    }
+
+    private SKImage? CachedMiss<TState>(string key, TState state, Func<TState, SKImage?> create) => Cached(key, () => create(state));
 
     private SKImage? Cached(string key, Func<SKImage?> create)
     {
