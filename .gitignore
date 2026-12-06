@@ -6,3 +6,4 @@ obj/
 artifacts/
 .flatpak-builder/
 coverage/
+bench-results/
