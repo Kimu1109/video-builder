@@ -7,6 +7,7 @@ namespace VideoBuilder.Tests;
 /// B フレームのある H.264 (B ピラミッド)・HEVC と、表示しないフレーム (alt-ref) を使う VP9 で、ばらばらの位置
 /// (フレームの途中の時刻も含む) に飛んだときのフレームを、飛ばす場合と飛ばさない場合で比べる。
 /// </summary>
+[Collection("HardwareDecoding")]   // ハードウェアデコードの設定 (静的な値) を変えるので、ほかのテストと同時に流さない
 public class SeekSkipTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vb-seekskip-{Guid.NewGuid():N}");

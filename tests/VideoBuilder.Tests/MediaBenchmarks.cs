@@ -16,6 +16,7 @@ namespace VideoBuilder.Tests;
 /// <item>どれも、確かめるのは「測れたこと」だけ (速さで失敗にはしない)</item>
 /// </list>
 /// </summary>
+[Collection("HardwareDecoding")]   // ハードウェアデコードの設定 (静的な値) を変えるので、ほかのテストと同時に流さない
 public class MediaBenchmarks
 {
     private static bool Enabled => Environment.GetEnvironmentVariable("VB_MEDIA_BENCH") == "1";
