@@ -163,14 +163,14 @@
 | Linux (arm64) | `video-builder-<版>-linux-aarch64.AppImage` | 同上 |
 | Linux | `video-builder-<版>-linux-{x86_64,aarch64}.flatpak` | `flatpak install --user <ファイル>`。自動では更新されない (Flathub は準備中) |
 | Linux | `video-builder-<版>-linux-{x64,arm64}.tar.gz` | 展開して `video-builder` を実行する |
-| Windows | `video-builder-<版>-win-x64.zip`・`-win-arm64.zip` | 展開して `video-builder.exe` を実行する。Snapdragon の PC は arm64 版を使ってください |
-| macOS | `video-builder-<版>-osx-arm64.zip` (Apple Silicon)・`-osx-x64.zip` (Intel) | 展開して実行する |
 
 どれも FFmpeg と、音声の再生に使う OpenAL Soft を同梱しています。
-FFmpeg を同梱した配布物は GPL-3.0-or-later で配っていて、Linux の配布物に同梱したライブラリのソースは同じ Release に置いています ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))。
+FFmpeg を同梱した配布物は GPL-3.0-or-later で配っていて、同梱したライブラリのソースは同じ Release に置いています ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))。
 ダウンロードしたものが本物かは、Release の `SHA256SUMS`・`SHA256SUMS.sig` で確かめられます ([docs/RELEASE_LINUX.md の 10.3](docs/RELEASE_LINUX.md#103-利用者が確かめる方法))。
 
-開発中の最新の状態を試したいときは、GitHub にログインして [Package ワークフロー](https://github.com/Kimu1109/video-builder/actions/workflows/package.yml) の成功した実行の **Artifacts** からダウンロードできます (90 日で消えます)。
+Windows (x64・arm64)・macOS (Apple Silicon・Intel) 向けは、今は Releases に載せていません。
+GitHub にログインして [Package ワークフロー](https://github.com/Kimu1109/video-builder/actions/workflows/package.yml) の成功した実行の **Artifacts** からダウンロードできます (90 日で消えます)。
+Windows は展開して `video-builder.exe` を実行します (Snapdragon の PC は arm64 版)。開発中の最新の Linux 版も同じところから取れます。
 
 ### 方法 2: ソースからビルドする
 
