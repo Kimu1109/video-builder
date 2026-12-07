@@ -3,8 +3,8 @@
 #
 #   packaging/flatpak/build.sh [--bundle] [--arch x64|arm64]
 #
-# 必要なもの: flatpak、flatpak-builder、Flathub の org.freedesktop.Platform//25.08・Sdk//25.08・Sdk.Extension.dotnet10//25.08
-# (flatpak install flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.dotnet10//25.08)。
+# 必要なもの: flatpak、flatpak-builder、Flathub の org.freedesktop.Platform//26.08・Sdk//26.08・Sdk.Extension.dotnet10//26.08
+# (flatpak install flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.dotnet10//26.08)。
 # 本体も FFmpeg 9・x264・x265 もマニフェストの中でソースから作るので、1 回目は時間がかかる (2 回目からは flatpak-builder が使い回す)。
 # Flathub と同じく、ビルド中はネットにつながない (NuGet のパッケージは nuget-sources.json から)。
 # git が追跡しているファイル (作業中の変更も含む) を artifacts/flatpak/source に写し、それを flatpak-builder で組み立てて、

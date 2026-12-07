@@ -188,12 +188,12 @@ jobs:
       - name: Decide the version
         run: echo "VB_VERSION=$(packaging/version.sh)" | tee -a "$GITHUB_ENV"
       # 本体もマニフェストの中で、Flathub と同じ .NET の SDK (dotnet10 の拡張) で作る。手元の .NET は使わない
-      - name: Install flatpak-builder, the Freedesktop 25.08 runtime and the .NET 10 SDK extension
+      - name: Install flatpak-builder, the Freedesktop 26.08 runtime and the .NET 10 SDK extension
         run: |
           sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive --arch=${{ matrix.flatpak_arch }} flathub \
-            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.dotnet10//25.08
+            org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.dotnet10//26.08
       # nuget-sources.json が、今のパッケージの参照と合っていること (Directory.Packages.props を変えたら作り直す)
       - name: Check nuget-sources.json
         if: matrix.arch == 'x64'
