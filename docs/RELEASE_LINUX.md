@@ -101,14 +101,15 @@ FFmpeg・x264・x265 を同梱する配布物は GPL-3.0-or-later で配るの�
 
 ### 4.3 Flathub
 
-Flathub は原則「ソースからビルドしたもの」しか受け付けないので、今のマニフェスト (発行済みのフォルダを `type: dir` で入れる) はそのまま出せない。Flathub 用に次を変える。
+Flathub は原則「ソースからビルドしたもの」しか受け付けない。そこで、マニフェストの中で `dotnet publish` するように変えた ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。
 
-- `org.freedesktop.Sdk.Extension.dotnet10` を使い、マニフェストの中で `dotnet publish` する。
-- NuGet のパッケージは、オフラインで取れるよう `flatpak-dotnet-generator.py` で `nuget-sources.json` を作り、リポジトリに置く (`Directory.Packages.props` が変わったら CI で作り直す)。
-- `video-builder` モジュールの `sources` を `type: git` + `tag: v0.2.0` + `commit:` にする。リリースのたびに書き換える (release-published ワークフローの PR)。
+- `org.freedesktop.Sdk.Extension.dotnet10` を使い、マニフェストの中で `dotnet publish` する。✅
+- NuGet のパッケージは、ネットにつながずに取れるよう `nuget-sources.json` に並べ、リポジトリに置く。作り直すのは `packaging/flatpak/update-nuget-sources.sh` (`Directory.Packages.props` が変わったら作り直してコミットする。CI の flatpak ジョブが古くないかを確かめる)。✅
+- Flathub のリポジトリに置くマニフェストは `packaging/flatpak/flathub-manifest.sh <タグ>` で作る (`video-builder` モジュールの `sources` を `type: git` + `tag` + `commit` にし、版を入れる)。✅ リリースのたびに Flathub のリポジトリへ PR にする (いずれ release-published ワークフローで自動にする)。
 - metainfo に `<releases>` (版・日付・概要) と `<screenshot>`・`<developer>`・`<branding>` を足す (Flathub の審査で要る)。リリースノートからこれを作る。
 - `--filesystem=home` は審査で理由を求められるので、`--filesystem=xdg-videos` などとポータル (ファイル選択) で足りるか見直す。
   プロジェクトが参照する素材の絶対パスは、ポータル経由だと `/run/user/.../doc/...` になる点に注意 (設計書 16.1)。
+- **アプリの ID**: Flathub の linter は、`io.github.kimu1109.VideoBuilder` の ID から `https://github.com/kimu1109/videobuilder` があるかを確かめる。リポジトリ名 (`video-builder`) と合わないので通らない。ID を `io.github.kimu1109.video_builder` にするか、リポジトリ名を変えるかを決める (未決定)。
 
 Flathub に出すまでのつなぎとして、GitHub Release の `.flatpak` バンドルを配ることもできるが、バンドルは更新されない。
 自前の Flatpak リポジトリ (OSTree を GitHub Pages に置き `.flatpakref` を配る) は維持の手間が大きいので作らない。

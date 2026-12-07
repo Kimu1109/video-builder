@@ -274,3 +274,45 @@ Silk.NET は OpenAL Soft の名前 (`soft_oal.dll`・`libopenal.so`・`libopenal
 #### 確かめたこと
 
 テスト (`ConversionTests`・`ConverterTests`) で、引数の組み立てと、ffmpeg コマンドで実際に変換できること (縮小・2 パスのファイルサイズ指定・コピー・WAV/MP3 の取り出し・中止したときに書きかけが残らないこと) を確かめる (ffmpeg がない環境では飛ばす)。手元 (Linux x64、Ubuntu の FFmpeg 6.1) で動かした。**同梱の FFmpeg 9 の ffmpeg コマンドでの変換と、Windows・macOS の配布物で ffmpeg コマンドが動くことは、CI (`package.yml`) で確かめる前提で、手元では確かめていない**。
+
+### 22.93 Flatpak をソースからビルドする (Flathub 向けのマニフェスト)
+
+Flathub はソースからビルドしたものしか受け付けない。これまでのマニフェストは、手元で発行したフォルダ (`type: dir`) をそのまま入れていたので、マニフェストの中で `dotnet publish` する形に変えた ([RELEASE_LINUX.md 4.3](../RELEASE_LINUX.md#43-flathub))。
+
+| もの | 中身 |
+|---|---|
+| `packaging/flatpak/io.github.kimu1109.VideoBuilder.yml` | `org.freedesktop.Sdk.Extension.dotnet10` で、本体 (自己完結・ReadyToRun の Composite、今の配布物と同じ設定) と VOICEVOX プラグインを発行する。NuGet のパッケージは `nuget-sources.json` のものだけを使う (`--source`)。版は `VB_VERSION` で渡す |
+| `packaging/flatpak/nuget-sources.json` | NuGet のパッケージの一覧 (URL と sha512)。ビルド中はネットにつながらないので、flatpak-builder が先に落としておく |
+| `packaging/flatpak/update-nuget-sources.sh` | 上の一覧を作り直す。Flathub と同じ SDK の中で、x64 と arm64 の両方を restore する |
+| `packaging/flatpak/flathub-manifest.sh <タグ>` | Flathub のリポジトリに置くマニフェストを作る。本体のソースをタグの git (`tag` と `commit`) にし、版を入れる |
+| `packaging/flatpak/build.sh` | git が追跡しているファイルを `artifacts/flatpak/source` に写し、それをソースにしてビルドする。手元の .NET は使わない |
+| CI の flatpak ジョブ | dotnet10 の拡張を入れる。`nuget-sources.json` を作り直して、コミットしたものと違えば失敗する |
+
+flatpak-builder-tools の `flatpak-dotnet-generator.py` は使わず、同じことをする短いスクリプトにした。違いは次の 2 つ。
+
+- 自己完結の発行に入る .NET の実行時のパッケージと crossgen2 の版は、SDK の版で決まる。手元の dotnet で restore すると版がずれるので、Flatpak の SDK の中で restore する。
+- ReadyToRun の crossgen2 は、ビルドする PC の CPU のものが要る。Flathub は aarch64 を arm64 の PC で作るが、x64 の PC で restore すると x64 の crossgen2 しか落ちてこない。そこで、見つかった crossgen2 のほかの CPU のもの (同じ版) を足す。
+
+#### 確かめたこと
+
+- 手元 (Linux x64、Ubuntu、NVIDIA GeForce RTX 4070 Laptop GPU + Intel UHD) で `update-nuget-sources.sh` を動かした。パッケージは 52 個で、.NET の実行時のパッケージと crossgen2 は x64・arm64 の両方 (10.0.8) が入った。SDK は 10.0.300。ネットが遅く、31 分かかった。
+- `build.sh` で x86_64 をソースからビルドし、入れて動かした。
+  - `--version` が出る。
+  - `--demo --screenshot` で画面が出る。
+  - `--report-setup` で、GPU 描画 (NVIDIA・Intel)・NVDEC・x264・NVENC・VAAPI の書き出しが動く。
+  - FFmpeg 9 (`libavcodec.so.63`)・x264・x265・OpenAL が `/app/lib` に入っている。
+- `flathub-manifest.sh v0.1.0` で Flathub 用のマニフェストを作った。`flatpak-builder-lint manifest` の結果は次のとおり。
+  - エラー: アプリの ID とリポジトリ名が合わない (下)。
+  - 警告: runtime 26.08 がある。
+  - ほかの問題は出なかった。
+- **aarch64 のビルドは CI (`package.yml` の flatpak ジョブ、arm64 のランナー) で確かめる前提で、手元では確かめていない**。
+
+#### 途中で見つけて直したこと
+
+- 書き出し先の OSTree のリポジトリは、既定でディスク全体の 3% の空きを残そうとする。手元の 938GB のディスクでは約 28GB で、空きが 18GB あっても書き出しで失敗した。`build.sh` で、リポジトリの `min-free-space-size` を 500MB にした。
+
+#### しなかったこと
+
+- **runtime を 26.08 にすること**: dotnet10 の拡張は 25.08・26.08 のどちらにもある。runtime の上げ下げは、FFmpeg などのビルドを確かめ直してから別に行う。
+- **権限・metainfo の見直しと Flathub への提出**: 次の段階で行う。linter が `repo` で出す、metainfo の `<releases>`・`<screenshot>`・`<developer>` がないというエラーもそのときに直す。
+- **アプリの ID の変更**: linter は `io.github.kimu1109.VideoBuilder` から `https://github.com/kimu1109/videobuilder` があるかを確かめるので、今のリポジトリ名 (`video-builder`) では通らない。ID を `io.github.kimu1109.video_builder` に変えるか、リポジトリ名を変えるかは、設定のフォルダなどにも響くので、まだ決めていない。
