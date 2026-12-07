@@ -153,21 +153,24 @@
 
 ## インストール
 
-> [!NOTE]
-> 正式なリリースはまだありません。今は次のどちらかの方法で試せます。
-
 ### 方法 1: 配布物をダウンロードする (おすすめ)
 
-1. GitHub にログインして、[Package ワークフロー](https://github.com/Kimu1109/video-builder/actions/workflows/package.yml) を開きます
-2. 成功している実行を選び、下の **Artifacts** から使う OS のものをダウンロードします
+[Releases](https://github.com/Kimu1109/video-builder/releases/latest) から、使う OS のものをダウンロードします (`<版>` は `0.1.0` など)。
 
-| OS | 配布物 |
-|---|---|
-| Linux (x64・arm64) | AppImage・Flatpak・tar.gz |
-| Windows (x64・arm64) | フォルダ (zip でダウンロードされます)。Snapdragon の PC は arm64 版を使ってください |
-| macOS (Apple Silicon・Intel) | フォルダ (zip でダウンロードされます) |
+| OS | ファイル | 使い方 |
+|---|---|---|
+| Linux (x64) | `video-builder-<版>-linux-x86_64.AppImage` | 実行できるようにして (`chmod +x`) 開く。入れなくても動く |
+| Linux (arm64) | `video-builder-<版>-linux-aarch64.AppImage` | 同上 |
+| Linux | `video-builder-<版>-linux-{x86_64,aarch64}.flatpak` | `flatpak install --user <ファイル>`。自動では更新されない (Flathub は準備中) |
+| Linux | `video-builder-<版>-linux-{x64,arm64}.tar.gz` | 展開して `video-builder` を実行する |
 
 どれも FFmpeg と、音声の再生に使う OpenAL Soft を同梱しています。
+FFmpeg を同梱した配布物は GPL-3.0-or-later で配っていて、同梱したライブラリのソースは同じ Release に置いています ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))。
+ダウンロードしたものが本物かは、Release の `SHA256SUMS`・`SHA256SUMS.sig` で確かめられます ([docs/RELEASE_LINUX.md の 10.3](docs/RELEASE_LINUX.md#103-利用者が確かめる方法))。
+
+Windows (x64・arm64)・macOS (Apple Silicon・Intel) 向けは、今は Releases に載せていません。
+GitHub にログインして [Package ワークフロー](https://github.com/Kimu1109/video-builder/actions/workflows/package.yml) の成功した実行の **Artifacts** からダウンロードできます (90 日で消えます)。
+Windows は展開して `video-builder.exe` を実行します (Snapdragon の PC は arm64 版)。開発中の最新の Linux 版も同じところから取れます。
 
 ### 方法 2: ソースからビルドする
 

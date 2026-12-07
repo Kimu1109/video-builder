@@ -211,7 +211,7 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
 | 1 ✅ | タグから版を入れる (`packaging/version.sh`)・About と `--version` に表示・配布物の名前をそろえる | `Directory.Build.props`・`Services/AppInfo.cs`・`Program.cs`・`package.yml`・`appimage/build.sh` |
 | 2 ✅ | Linux を 22.04 のランナーで作る・glibc の確認 (`packaging/check-glibc.sh`)。OpenAL の同梱は main の設計書 22.80 (NuGet の Silk.NET.OpenAL.Soft.Native) を使う | `package.yml`・`publish-all.sh` |
 | 3 ✅ | Release ジョブ (下書き・SHA256SUMS・署名・provenance・ソース) | `package.yml` の `release`・`packaging/release/` |
-| 4 | **最初のリリース `v0.1.0`** (更新の仕組みはまだなし)。README のインストールを Releases に向ける | `README.md` |
+| 4 ✅ | **最初のリリース `v0.1.0`** (更新の仕組みはまだなし)。README のインストールを Releases に向ける | `README.md` |
 | 5 | アプリ内の更新確認 (通知だけ)・`update.json`・GitHub Pages | `Services/UpdateService.cs` (新規)・環境設定 |
 | 6 | AppImage の zsync とアプリ内の差分更新 | `appimage/build.sh`・`UpdateService.cs` |
 | 7 | Flathub 用のマニフェスト (dotnet の拡張・nuget-sources)・申請 | `packaging/flatpak/`・Flathub のリポジトリ |
@@ -237,9 +237,17 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
   `assemble.sh` は `VB_RELEASE_ZIPS=1` のときだけ zip を求める。載せるようにするときは、`package.yml` の release ジョブで
   `VB_RELEASE_ZIPS=1` にし、`needs` に `windows`・`macos` を戻す。zip は今までどおり Actions の Artifacts から取れる。
 
+### 段階 4 で決めたこと
+
+- `v0.1.0` は 2026-12-07 に公開した ([Release](https://github.com/Kimu1109/video-builder/releases/tag/v0.1.0))。載せたのは **Linux の配布物だけ** (AppImage・Flatpak バンドル・tar.gz を x64 と arm64、本体と同梱ライブラリのソース、`SHA256SUMS` と署名)。
+  Windows・macOS の zip は、同梱したライブラリのソースを添えられるまで載せない (段階 1〜3 の最後の項目)。
+- 公開の前に、下書きの x86_64 の AppImage で次を確かめた: `SHA256SUMS` の署名 (`Verified OK`)・ハッシュ・出所の証明 (タグ `v0.1.0`・`package.yml`)・`--version` が `video-builder 0.1.0 (fd2e2ca)`。
+- 自動で作られるリリースノートは PR の一覧だけなので、先頭にダウンロードの表・ライセンスとソース・確かめ方を手で足した。
+- AppImageLauncher を入れた PC では、AppImage を直接起動すると AppImageLauncher が横取りしてダイアログを出す。確かめるときは `APPIMAGELAUNCHER_DISABLE=1` を付ける。
+
 ## 9. 決めておきたいこと
 
-- Flathub に出すか (審査と `nuget-sources.json` の維持が要る)。出さないなら Flatpak は配らず、AppImage を主にする。
+- ~~Flathub に出すか~~ → 出す (2026-12-07 に決めた)。段階 7 の作業 (dotnet の拡張・`nuget-sources.json`・metainfo・権限の見直し) を進める。
 - 更新確認の既定をオンにするか、初回に聞くか (この案は初回に聞く)。
 - ベータのチャンネルを最初から作るか。
 - 署名の鍵を誰が持つか (今は 1 人。鍵を失ったときの手順も README に書く)。
