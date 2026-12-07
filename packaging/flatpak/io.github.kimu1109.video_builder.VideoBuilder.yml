@@ -1,5 +1,5 @@
 # video-builder の Flatpak マニフェスト。packaging/flatpak/build.sh から使う。
-# Flathub に出すもの (flathub/io.github.kimu1109.VideoBuilder) は packaging/flatpak/flathub-manifest.sh で、
+# Flathub に出すもの (flathub/io.github.kimu1109.video_builder.VideoBuilder) は packaging/flatpak/flathub-manifest.sh で、
 # 本体のソースをこのリポジトリのフォルダからタグ (git) に置き換えて作る。それ以外は同じ。
 #
 # 本体はマニフェストの中でソースから発行する (Flathub は作ったものを持ち込めない)。.NET の SDK は
@@ -10,7 +10,7 @@
 # ランタイムの FFmpeg は使わず、FFmpeg 9 を x264・x265 と一緒にソースから作って /app/lib に入れる (設計書 22.33)。
 # FFmpeg の configure の設定は packaging/ffmpeg/build.sh (AppImage・CI 用) と同じにする (テストで確かめている)。
 # x264・x265 が GPL なので、この Flatpak 全体は GPL-3.0-or-later の条件で配る (THIRD_PARTY_NOTICES.md)。
-app-id: io.github.kimu1109.VideoBuilder
+app-id: io.github.kimu1109.video_builder.VideoBuilder
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
@@ -175,7 +175,7 @@ modules:
       - ln -sf /app/lib/video-builder/video-builder /app/bin/video-builder
       - install -Dm644 packaging/video-builder.desktop /app/share/applications/video-builder.desktop
       - install -Dm644 packaging/video-builder.svg /app/share/icons/hicolor/scalable/apps/video-builder.svg
-      - install -Dm644 packaging/flatpak/io.github.kimu1109.VideoBuilder.metainfo.xml /app/share/metainfo/io.github.kimu1109.VideoBuilder.metainfo.xml
+      - install -Dm644 packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.metainfo.xml /app/share/metainfo/io.github.kimu1109.video_builder.VideoBuilder.metainfo.xml
       - install -Dm644 -t /app/share/licenses/video-builder LICENSE COPYING COPYING.LESSER THIRD_PARTY_NOTICES.md
       - mkdir -p /app/lib/video-builder/licenses && cp LICENSE COPYING COPYING.LESSER THIRD_PARTY_NOTICES.md /app/lib/video-builder/licenses/
     sources:

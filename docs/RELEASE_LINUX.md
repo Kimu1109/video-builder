@@ -109,7 +109,7 @@ Flathub は原則「ソースからビルドしたもの」しか受け付けな
 - metainfo に `<releases>` (版・日付・概要) と `<screenshot>`・`<developer>`・`<branding>` を足す (Flathub の審査で要る)。リリースノートからこれを作る。
 - `--filesystem=home` は審査で理由を求められるので、`--filesystem=xdg-videos` などとポータル (ファイル選択) で足りるか見直す。
   プロジェクトが参照する素材の絶対パスは、ポータル経由だと `/run/user/.../doc/...` になる点に注意 (設計書 16.1)。
-- **アプリの ID**: Flathub の linter は、`io.github.kimu1109.VideoBuilder` の ID から `https://github.com/kimu1109/videobuilder` があるかを確かめる。リポジトリ名 (`video-builder`) と合わないので通らない。ID を `io.github.kimu1109.video_builder` にするか、リポジトリ名を変えるかを決める (未決定)。
+- **アプリの ID** は、Flathub の linter がリポジトリ (`video-builder`) と照らすので `io.github.kimu1109.video_builder.VideoBuilder` にした ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。✅
 
 Flathub に出すまでのつなぎとして、GitHub Release の `.flatpak` バンドルを配ることもできるが、バンドルは更新されない。
 自前の Flatpak リポジトリ (OSTree を GitHub Pages に置き `.flatpakref` を配る) は維持の手間が大きいので作らない。

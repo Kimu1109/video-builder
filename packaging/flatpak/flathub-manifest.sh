@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Flathub のリポジトリ (flathub/io.github.kimu1109.VideoBuilder) に置くマニフェストを作る。
+# Flathub のリポジトリ (flathub/io.github.kimu1109.video_builder.VideoBuilder) に置くマニフェストを作る。
 #
 #   packaging/flatpak/flathub-manifest.sh <タグ (v0.2.0)> [出力先 (既定: artifacts/flathub)]
 #
-# このリポジトリのマニフェスト (io.github.kimu1109.VideoBuilder.yml) との違いは 2 つだけ:
+# このリポジトリのマニフェスト (io.github.kimu1109.video_builder.VideoBuilder.yml) との違いは 2 つだけ:
 # - 本体のソースを、このリポジトリのフォルダから、タグの git (tag と commit) にする
 # - 版 (VB_VERSION) をタグのものにする
 # 出力先には、マニフェストと nuget-sources.json を置く。これを Flathub のリポジトリに写して PR にする。
@@ -23,7 +23,7 @@ if [ -z "$commit" ]; then echo "GitHub に $tag のタグがありません" >&2
 VB_VERSION="$version" "$root/packaging/version.sh" >/dev/null   # SemVer の形か確かめる
 
 mkdir -p "$out"
-python3 -I - "$here/io.github.kimu1109.VideoBuilder.yml" "$out/io.github.kimu1109.VideoBuilder.yml" "$url" "$tag" "$commit" "$version" <<'EOF'
+python3 -I - "$here/io.github.kimu1109.video_builder.VideoBuilder.yml" "$out/io.github.kimu1109.video_builder.VideoBuilder.yml" "$url" "$tag" "$commit" "$version" <<'EOF'
 import re, sys
 src, dst, url, tag, commit, version = sys.argv[1:]
 s = open(src, encoding="utf-8").read()
@@ -42,4 +42,4 @@ assert n == 1, "VB_VERSION が見つかりません"
 open(dst, "w", encoding="utf-8").write(s)
 EOF
 cp "$here/nuget-sources.json" "$out/"
-echo "$out/io.github.kimu1109.VideoBuilder.yml ($tag = $commit)"
+echo "$out/io.github.kimu1109.video_builder.VideoBuilder.yml ($tag = $commit)"

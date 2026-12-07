@@ -57,7 +57,7 @@ Linux の arm64 ([22.36](#2236-linux-の-arm64)) で、ARM の SoC の GPU (V3D�
 使えないもの:
 - ステートレスの V4L2 デコーダ (Raspberry Pi 5 の HEVC、Rockchip の rkvdec・hantro、Allwinner の cedrus など。`/dev/media*` と組で使う) は、FFmpeg の本体に入っていないので使えない。これらの SoC ではソフトウェアでデコードする。Raspberry Pi 5 には H.264 のデコーダがなく (CPU でデコードする前提)、エンコーダもない。
 - Rockchip の MPP (`h264_rkmpp`)・Jetson の NVMPI も FFmpeg の本体にない。
-- Flatpak: サンドボックスに入れる装置は `--device=dri` (GPU) だけで、`/dev/video*` は入らない。Flatpak には V4L2 の装置だけを許す設定がなく、`--device=all` は広すぎるので既定にはしない。使うときは `flatpak override --user --device=all io.github.kimu1109.VideoBuilder`。AppImage・tar.gz では使える。
+- Flatpak: サンドボックスに入れる装置は `--device=dri` (GPU) だけで、`/dev/video*` は入らない。Flatpak には V4L2 の装置だけを許す設定がなく、`--device=all` は広すぎるので既定にはしない。使うときは `flatpak override --user --device=all io.github.kimu1109.video_builder.VideoBuilder`。AppImage・tar.gz では使える。
 
 確かめたこと: CI (x64・arm64 のランナー。GPU も V4L2 の装置もない) で、V4L2 を試してからソフトウェアに戻り、絵が同じこと。sysfs の探し方と、二重に並ぶ GPU を外すこと (テスト用に作ったフォルダで)。**実機ではまだ確かめていない** (22.4)。
 

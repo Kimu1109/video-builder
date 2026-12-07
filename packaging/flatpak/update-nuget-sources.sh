@@ -41,7 +41,7 @@ restore() {
 
 mkdir -p "$work/packages" "$work/home"
 for rid in linux-x64 linux-arm64; do
-  # packaging/flatpak/io.github.kimu1109.VideoBuilder.yml の dotnet publish と同じ設定にする
+  # packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.yml の dotnet publish と同じ設定にする
   restore "$root/src/VideoBuilder.App/VideoBuilder.App.csproj" -r "$rid" -p:SelfContained=true \
     -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true -p:NuGetAudit=false
 done

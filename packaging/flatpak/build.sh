@@ -52,7 +52,7 @@ mkdir -p "$out/source"
 
 # 版を入れたマニフェスト (元のマニフェストと同じフォルダに置き、相対パスをそのまま使う。.gitignore 済み)
 manifest="$here/.build.yml"
-sed "s/^\(        VB_VERSION:\) [^ ]*/\1 $version/" "$here/io.github.kimu1109.VideoBuilder.yml" > "$manifest"
+sed "s/^\(        VB_VERSION:\) [^ ]*/\1 $version/" "$here/io.github.kimu1109.video_builder.VideoBuilder.yml" > "$manifest"
 grep -q "VB_VERSION: $version" "$manifest" || { echo "マニフェストに版を入れられませんでした" >&2; exit 1; }
 
 # flatpak-builder がなければ、Flathub の org.flatpak.Builder を使う
@@ -73,8 +73,8 @@ grep -q '^min-free-space-size=' "$out/repo/config" ||
 if [ "$bundle" = 1 ]; then
   name="video-builder-$version-linux-$flatpak_arch.flatpak"
   rm -f "$out"/video-builder-*.flatpak
-  flatpak build-bundle --arch="$flatpak_arch" "$out/repo" "$out/$name" io.github.kimu1109.VideoBuilder \
+  flatpak build-bundle --arch="$flatpak_arch" "$out/repo" "$out/$name" io.github.kimu1109.video_builder.VideoBuilder \
     --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
   echo "バンドル: $out/$name"
 fi
-echo "起動: flatpak run io.github.kimu1109.VideoBuilder"
+echo "起動: flatpak run io.github.kimu1109.video_builder.VideoBuilder"

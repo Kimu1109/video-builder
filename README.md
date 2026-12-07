@@ -322,7 +322,7 @@ arm64 版では、Adreno の GPU で描画し (Direct3D 11)、デコードは D3
 Flatpak 版で V4L2 のデコードを使うには、次のコマンドが必要です。
 
 ```sh
-flatpak override --user --device=all io.github.kimu1109.VideoBuilder
+flatpak override --user --device=all io.github.kimu1109.video_builder.VideoBuilder
 ```
 
 </details>

@@ -207,7 +207,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: artifacts/flatpak/.flatpak-builder
-          key: flatpak-builder-${{ matrix.flatpak_arch }}-${{ hashFiles('packaging/flatpak/io.github.kimu1109.VideoBuilder.yml', 'packaging/flatpak/nuget-sources.json') }}
+          key: flatpak-builder-${{ matrix.flatpak_arch }}-${{ hashFiles('packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.yml', 'packaging/flatpak/nuget-sources.json') }}
           restore-keys: flatpak-builder-${{ matrix.flatpak_arch }}-
       - name: Build Flatpak
         env:
@@ -215,9 +215,9 @@ jobs:
         run: packaging/flatpak/build.sh --bundle --arch ${{ matrix.arch }}
       - name: Check the installed app
         run: |
-          flatpak info --user io.github.kimu1109.VideoBuilder
+          flatpak info --user io.github.kimu1109.video_builder.VideoBuilder
           # サンドボックスの中に、FFmpeg 9 と、この CPU 向けの本体があること (ELF の e_machine: x86-64 は 3e、aarch64 は b7)
-          machine=$(flatpak run --user --command=sh io.github.kimu1109.VideoBuilder -c \
+          machine=$(flatpak run --user --command=sh io.github.kimu1109.video_builder.VideoBuilder -c \
             'ls /app/lib/libavcodec.so.63 >&2 && od -An -tx1 -j18 -N1 /app/lib/video-builder/video-builder' | tr -d ' ')
           echo "e_machine=$machine"
           [ "$machine" = "${{ matrix.arch == 'arm64' && 'b7' || '3e' }}" ]

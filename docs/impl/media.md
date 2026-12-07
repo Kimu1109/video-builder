@@ -281,7 +281,7 @@ Flathub はソースからビルドしたものしか受け付けない。これ
 
 | もの | 中身 |
 |---|---|
-| `packaging/flatpak/io.github.kimu1109.VideoBuilder.yml` | `org.freedesktop.Sdk.Extension.dotnet10` で、本体 (自己完結・ReadyToRun の Composite、今の配布物と同じ設定) と VOICEVOX プラグインを発行する。NuGet のパッケージは `nuget-sources.json` のものだけを使う (`--source`)。版は `VB_VERSION` で渡す |
+| `packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.yml` | `org.freedesktop.Sdk.Extension.dotnet10` で、本体 (自己完結・ReadyToRun の Composite、今の配布物と同じ設定) と VOICEVOX プラグインを発行する。NuGet のパッケージは `nuget-sources.json` のものだけを使う (`--source`)。版は `VB_VERSION` で渡す |
 | `packaging/flatpak/nuget-sources.json` | NuGet のパッケージの一覧 (URL と sha512)。ビルド中はネットにつながらないので、flatpak-builder が先に落としておく |
 | `packaging/flatpak/update-nuget-sources.sh` | 上の一覧を作り直す。Flathub と同じ SDK の中で、x64 と arm64 の両方を restore する |
 | `packaging/flatpak/flathub-manifest.sh <タグ>` | Flathub のリポジトリに置くマニフェストを作る。本体のソースをタグの git (`tag` と `commit`) にし、版を入れる |
@@ -302,7 +302,7 @@ flatpak-builder-tools の `flatpak-dotnet-generator.py` は使わず、同じこ
   - `--report-setup` で、GPU 描画 (NVIDIA・Intel)・NVDEC・x264・NVENC・VAAPI の書き出しが動く。
   - FFmpeg 9 (`libavcodec.so.63`)・x264・x265・OpenAL が `/app/lib` に入っている。
 - `flathub-manifest.sh v0.1.0` で Flathub 用のマニフェストを作った。`flatpak-builder-lint manifest` の結果は次のとおり。
-  - エラー: アプリの ID とリポジトリ名が合わない (下)。
+  - エラー: アプリの ID とリポジトリ名が合わない (下の「アプリの ID を変えた」で直した)。
   - 警告: runtime 26.08 がある。
   - ほかの問題は出なかった。
 - **aarch64 のビルドは CI (`package.yml` の flatpak ジョブ、arm64 のランナー) で確かめる前提で、手元では確かめていない**。
@@ -310,9 +310,19 @@ flatpak-builder-tools の `flatpak-dotnet-generator.py` は使わず、同じこ
 #### 途中で見つけて直したこと
 
 - 書き出し先の OSTree のリポジトリは、既定でディスク全体の 3% の空きを残そうとする。手元の 938GB のディスクでは約 28GB で、空きが 18GB あっても書き出しで失敗した。`build.sh` で、リポジトリの `min-free-space-size` を 500MB にした。
+- `PackagingTests` の、マニフェストが発行済みのフォルダを入れることを確かめるテストが、この変更で通らなくなった。ソースからビルドすること・`nuget-sources.json` と同じ設定 (ReadyToRun・自己完結・x64 と arm64) で発行すること・crossgen2 が両方の CPU のものであることを確かめるテストに置き換えた。
+
+#### アプリの ID を変えた
+
+アプリの ID を `io.github.kimu1109.VideoBuilder` から `io.github.kimu1109.video_builder.VideoBuilder` に変えた。
+
+- Flathub の linter は、`io.github.` で始まる ID から GitHub のリポジトリの URL を作り、あるかを確かめる (`appid-url-not-reachable`)。前の ID では `github.com/kimu1109/videobuilder` を探して見つからなかった。
+- linter が `_` を `-` に読み替えるのは、リポジトリ名の部分が ID の最後ではないときだけ (最後の部分はアプリの名前で、`-` を使えないため)。そこで 4 つめをリポジトリ名 (`video_builder` → `video-builder`)、5 つめをアプリの名前 (`VideoBuilder`) にした。
+- 4 つに区切った `io.github.kimu1109.video_builder` も試したが、linter はこれを読み替えず `github.com/kimu1109/video_builder` を探して通らなかった。
+- リポジトリ名を変える案もあったが、Flathub にまだ出しておらず、使っている人もいないので、ID を変えた。
+- マニフェスト・metainfo のファイル名、desktop ファイル・アイコンの名前、CI・README・テストの中の ID を変えた。前の ID の Flatpak は別のアプリとして扱われ、`~/.var/app/<ID>/` の下にある設定も引き継がれない。
 
 #### しなかったこと
 
 - **runtime を 26.08 にすること**: dotnet10 の拡張は 25.08・26.08 のどちらにもある。runtime の上げ下げは、FFmpeg などのビルドを確かめ直してから別に行う。
 - **権限・metainfo の見直しと Flathub への提出**: 次の段階で行う。linter が `repo` で出す、metainfo の `<releases>`・`<screenshot>`・`<developer>` がないというエラーもそのときに直す。
-- **アプリの ID の変更**: linter は `io.github.kimu1109.VideoBuilder` から `https://github.com/kimu1109/videobuilder` があるかを確かめるので、今のリポジトリ名 (`video-builder`) では通らない。ID を `io.github.kimu1109.video_builder` に変えるか、リポジトリ名を変えるかは、設定のフォルダなどにも響くので、まだ決めていない。
