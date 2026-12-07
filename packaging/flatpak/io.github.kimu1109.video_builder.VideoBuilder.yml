@@ -24,11 +24,16 @@ finish-args:
   - --share=ipc
   - --socket=x11            # Avalonia は X11 で描く (Wayland では XWayland を使う)
   - --socket=pulseaudio     # OpenAL の音の出力
-  - --device=dri            # GPU 描画・ハードウェアデコード
-  - --filesystem=home       # 素材とプロジェクトを開く
-  - --filesystem=xdg-videos
-  - --filesystem=xdg-music
-  - --filesystem=xdg-pictures
+  - --device=dri            # GPU 描画・ハードウェアデコード / エンコード (NVIDIA の装置もこれで入る)
+  # 素材・プロジェクト・書き出し先。ポータル (ファイル選択) だけにはしない (設計書 22.94):
+  # プロジェクトは素材をパスで覚えていて、開き直すと素材を同じパスで読む。ポータルで渡されたファイルしか
+  # 読めないと、プロジェクトを開いても素材が見つからない。外付けのドライブ (/media・/run/media) も同じ
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  # VOICEVOX のプラグインが、同じ PC で動くエンジン (http://127.0.0.1:50021) につなぐ。
+  # Flatpak の中の 127.0.0.1 はネットを共有しないと外の PC と別になり、エンジンに届かない
+  - --share=network
 
 cleanup:
   - /include

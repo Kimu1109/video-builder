@@ -107,8 +107,7 @@ Flathub は原則「ソースからビルドしたもの」しか受け付けな
 - NuGet のパッケージは、ネットにつながずに取れるよう `nuget-sources.json` に並べ、リポジトリに置く。作り直すのは `packaging/flatpak/update-nuget-sources.sh` (`Directory.Packages.props` が変わったら作り直してコミットする。CI の flatpak ジョブが古くないかを確かめる)。✅
 - Flathub のリポジトリに置くマニフェストは `packaging/flatpak/flathub-manifest.sh <タグ>` で作る (`video-builder` モジュールの `sources` を `type: git` + `tag` + `commit` にし、版を入れる)。✅ リリースのたびに Flathub のリポジトリへ PR にする (いずれ release-published ワークフローで自動にする)。
 - metainfo に `<releases>` (版・日付・概要) と `<screenshot>`・`<developer>`・`<branding>` を足す (Flathub の審査で要る)。リリースノートからこれを作る。
-- `--filesystem=home` は審査で理由を求められるので、`--filesystem=xdg-videos` などとポータル (ファイル選択) で足りるか見直す。
-  プロジェクトが参照する素材の絶対パスは、ポータル経由だと `/run/user/.../doc/...` になる点に注意 (設計書 16.1)。
+- 権限: `--filesystem=home` は残し (プロジェクトが素材をパスで覚えているので、ポータルだけでは素材が読めない)、外付けのドライブ (`/media`・`/run/media`) と、VOICEVOX につなぐためのネット (`--share=network`) を足した ([22.94](impl/media.md#2294-flatpak-の権限-ファイルネット-の見直し))。審査で聞かれたら、そこの理由を答える。✅
 - **アプリの ID** は、Flathub の linter がリポジトリ (`video-builder`) と照らすので `io.github.kimu1109.video_builder.VideoBuilder` にした ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。✅
 
 Flathub に出すまでのつなぎとして、GitHub Release の `.flatpak` バンドルを配ることもできるが、バンドルは更新されない。
