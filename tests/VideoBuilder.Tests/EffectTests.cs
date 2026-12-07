@@ -631,6 +631,8 @@ public class EffectTests
     public void Heavy_effects_render_full_hd_in_reasonable_time()
     {
         // 1080p の画面全体にかける。時間は表示するだけ (CI の速さはまちまちなので、極端に遅くないことだけ確かめる)
+        // カバレッジを集めるとき (CI の main) は、計測で画素の処理が 10 倍以上遅くなり、時間を比べても意味がないので飛ばす
+        if (Environment.GetEnvironmentVariable("VB_COVERAGE") == "1") Assert.Skip("カバレッジを集めているときは時間を測らない");
         foreach (var (id, key, value) in new[]
         {
             ("filter.glow", "radius", 40.0), ("filter.dirblur", "length", 120.0), ("filter.radialblur", "amount", 30.0),
