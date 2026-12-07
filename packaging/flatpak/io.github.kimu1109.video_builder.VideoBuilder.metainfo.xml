@@ -106,6 +106,19 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.1" date="2026-12-07">
+      <url type="details">https://github.com/Kimu1109/video-builder/releases/tag/v0.1.1</url>
+      <description>
+        <p>The first release on Flathub.</p>
+        <p xml:lang="ja">Flathub での最初のリリースです。</p>
+        <ul>
+          <li>Simple editing has a sample project in --demo</li>
+          <li xml:lang="ja">シンプル編集でも --demo でサンプルを開ける</li>
+          <li>Fixed some parameter names that were shown in Japanese in the English interface</li>
+          <li xml:lang="ja">英語の画面で、一部のパラメーターの名前が日本語のまま出ていたのを直した</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-07">
       <url type="details">https://github.com/Kimu1109/video-builder/releases/tag/v0.1.0</url>
       <description>
