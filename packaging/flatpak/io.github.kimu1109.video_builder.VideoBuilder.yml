@@ -180,6 +180,7 @@ modules:
       - ln -sf /app/lib/video-builder/video-builder /app/bin/video-builder
       - install -Dm644 packaging/video-builder.desktop /app/share/applications/video-builder.desktop
       - install -Dm644 packaging/video-builder.svg /app/share/icons/hicolor/scalable/apps/video-builder.svg
+      - install -Dm644 packaging/video-builder-mime.xml /app/share/mime/packages/io.github.kimu1109.video_builder.VideoBuilder.xml
       - install -Dm644 packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.metainfo.xml /app/share/metainfo/io.github.kimu1109.video_builder.VideoBuilder.metainfo.xml
       - install -Dm644 -t /app/share/licenses/video-builder LICENSE COPYING COPYING.LESSER THIRD_PARTY_NOTICES.md
       - mkdir -p /app/lib/video-builder/licenses && cp LICENSE COPYING COPYING.LESSER THIRD_PARTY_NOTICES.md /app/lib/video-builder/licenses/

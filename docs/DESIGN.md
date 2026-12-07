@@ -1114,7 +1114,7 @@ video-builder/
 | 項目 | 状況 |
 |---|---|
 | プラグインの入力・出力 | API が未定義 (映像・音声のエフェクト、メディアオブジェクト、移動方法は追加できる) |
-| Flatpak | マニフェストと作成スクリプトあり (`packaging/flatpak/`)。仮想ディスプレイで起動を確認 ([22.20.11](impl/editing-ui.md#222011-配布-flatpakwindows--macos-向けのビルド))。マニフェストの中でソースからビルドする形にした ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。権限も見直した ([22.94](impl/media.md#2294-flatpak-の権限-ファイルネット-の見直し))。Flathub への登録 (metainfo の見直し、提出) は未着手 |
+| Flatpak | マニフェストと作成スクリプトあり (`packaging/flatpak/`)。仮想ディスプレイで起動を確認 ([22.20.11](impl/editing-ui.md#222011-配布-flatpakwindows--macos-向けのビルド))。マニフェストの中でソースからビルドする形にした ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。権限も見直した ([22.94](impl/media.md#2294-flatpak-の権限-ファイルネット-の見直し))。metainfo もそろえた ([22.95](impl/media.md#2295-flathub-に出す情報-metainfo表示名mime-type))。Flathub への提出は未着手 |
 | AppImage | AppDir を作って起動するところまで確認。`appimagetool` による AppImage 化は未確認 |
 | Windows / macOS | 発行 (`dotnet publish`) が通り、必要なネイティブライブラリが入ることを確認。Windows は実機で GPU 描画・ハードウェアエンコードまで確認した ([22.35](impl/windows-macos.md#2235-windows-の-gpu-描画-angle))。macOS は実機での動作が未確認で、CPU 描画 |
 

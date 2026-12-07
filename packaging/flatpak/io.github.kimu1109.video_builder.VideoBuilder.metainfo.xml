@@ -1,17 +1,117 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Flathub などのアプリストアに出す情報 (設計書 22.95)。リリースのたびに <releases> に 1 つ足す (RELEASE_LINUX.md 10.2) -->
 <component type="desktop-application">
   <id>io.github.kimu1109.video_builder.VideoBuilder</id>
-  <name>video-builder</name>
-  <summary>AviUtl-like video editor</summary>
-  <summary xml:lang="ja">AviUtl ライクな動画編集アプリ</summary>
+  <name>Video Builder</name>
+  <summary>Edit videos with layers and keyframes</summary>
+  <summary xml:lang="ja">レイヤーとキーフレームで動画を編集</summary>
+  <developer id="io.github.kimu1109">
+    <name>Kimu1109</name>
+  </developer>
   <metadata_license>CC0-1.0</metadata_license>
   <!-- 本体は LGPL-3.0-or-later。同梱する FFmpeg は x264・x265 入りの GPL-3.0-or-later のビルド (THIRD_PARTY_NOTICES.md) -->
   <project_license>LGPL-3.0-or-later AND GPL-3.0-or-later</project_license>
   <description>
-    <p>A layer-based video editor with keyframes, effects, templates, Lua scripting and plugins.</p>
-    <p xml:lang="ja">レイヤーとキーフレームで編集する動画編集アプリ。エフェクト・テンプレート・Lua スクリプト・プラグインに対応。</p>
+    <p>
+      Video Builder is a video editor for making videos from many small parts: clips, images, text,
+      shapes and sounds, stacked on layers and moved with keyframes.
+    </p>
+    <p xml:lang="ja">
+      Video Builder は、動画・画像・文字・図形・音声を多くのレイヤーに重ね、キーフレームで動かして作る動画編集アプリです。
+    </p>
+    <p>
+      It has two editing modes that you can switch between at any time:
+    </p>
+    <p xml:lang="ja">
+      いつでも切り替えられる 2 つの編集モードがあります。
+    </p>
+    <ul>
+      <li>Advanced editing: a timeline with many layers, keyframes, effects and scenes</li>
+      <li xml:lang="ja">詳細編集: 多くのレイヤー・キーフレーム・エフェクト・シーンを使うタイムライン</li>
+      <li>Simple editing: line up clips, then add titles, transitions and music</li>
+      <li xml:lang="ja">シンプル編集: クリップを並べて、タイトル・トランジション・音楽を足す</li>
+    </ul>
+    <p>
+      Other features:
+    </p>
+    <p xml:lang="ja">
+      ほかにできること:
+    </p>
+    <ul>
+      <li>Over a hundred filters, transitions, text animations and audio effects</li>
+      <li xml:lang="ja">100 を超えるフィルタ・トランジション・文字アニメーション・音声エフェクト</li>
+      <li>Templates and styles to reuse your work</li>
+      <li xml:lang="ja">作ったものを使い回すテンプレートとスタイル</li>
+      <li>GPU rendering, hardware video decoding and encoding (VA-API, NVDEC, NVENC) and proxies for smooth playback</li>
+      <li xml:lang="ja">なめらかに再生するための GPU 描画・ハードウェアデコード / エンコード (VA-API・NVDEC・NVENC)・プロキシ</li>
+      <li>Lua scripting and plugins, including VOICEVOX text-to-speech (the VOICEVOX engine is installed separately)</li>
+      <li xml:lang="ja">Lua スクリプトとプラグイン。VOICEVOX の音声合成に対応 (VOICEVOX のエンジンは別に入れる)</li>
+      <li>A tool to convert, compress and extract audio from videos</li>
+      <li xml:lang="ja">動画の形式の変更・圧縮・音声の取り出しをするツール</li>
+      <li>Japanese and English user interface</li>
+      <li xml:lang="ja">日本語と英語の画面</li>
+    </ul>
   </description>
   <launchable type="desktop-id">io.github.kimu1109.video_builder.VideoBuilder.desktop</launchable>
+  <provides>
+    <binary>video-builder</binary>
+    <mediatype>application/x-video-builder-project</mediatype>
+  </provides>
+  <screenshots>
+    <!-- packaging/flatpak/screenshots にある画像。撮り方は設計書 22.95 -->
+    <screenshot type="default">
+      <caption>Advanced editing with layers and keyframes</caption>
+      <caption xml:lang="ja">レイヤーとキーフレームで編集する詳細編集</caption>
+      <image>https://raw.githubusercontent.com/Kimu1109/video-builder/main/packaging/flatpak/screenshots/advanced.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Simple editing: line up clips and add titles</caption>
+      <caption xml:lang="ja">クリップを並べてタイトルを足すシンプル編集</caption>
+      <image>https://raw.githubusercontent.com/Kimu1109/video-builder/main/packaging/flatpak/screenshots/simple.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Dark theme</caption>
+      <caption xml:lang="ja">ダークテーマ</caption>
+      <image>https://raw.githubusercontent.com/Kimu1109/video-builder/main/packaging/flatpak/screenshots/advanced-dark.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/Kimu1109/video-builder</url>
+  <url type="bugtracker">https://github.com/Kimu1109/video-builder/issues</url>
+  <url type="vcs-browser">https://github.com/Kimu1109/video-builder</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#a8c8ff</color>
+    <color type="primary" scheme_preference="dark">#1b3a6b</color>
+  </branding>
+  <requires>
+    <display_length compare="ge">1024</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>AudioVideoEditing</category>
+  </categories>
+  <keywords>
+    <keyword>video</keyword>
+    <keyword>editor</keyword>
+    <keyword>timeline</keyword>
+    <keyword>keyframe</keyword>
+    <keyword>AviUtl</keyword>
+    <keyword xml:lang="ja">動画編集</keyword>
+    <keyword xml:lang="ja">動画</keyword>
+    <keyword xml:lang="ja">編集</keyword>
+  </keywords>
   <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-07">
+      <url type="details">https://github.com/Kimu1109/video-builder/releases/tag/v0.1.0</url>
+      <description>
+        <p>The first release.</p>
+        <p xml:lang="ja">最初のリリースです。</p>
+      </description>
+    </release>
+  </releases>
 </component>

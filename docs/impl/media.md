@@ -16,6 +16,7 @@
 - [22.81 「動画の変換」ツール (同梱の ffmpeg コマンドで、形式の変更・圧縮・音声の取り出し)](#2281-動画の変換ツール-同梱の-ffmpeg-コマンドで形式の変更圧縮音声の取り出し)
 - [22.93 Flatpak をソースからビルドする (Flathub 向けのマニフェスト)](#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト)
 - [22.94 Flatpak の権限 (ファイル・ネット) の見直し](#2294-flatpak-の権限-ファイルネット-の見直し)
+- [22.95 Flathub に出す情報 (metainfo・表示名・MIME type)](#2295-flathub-に出す情報-metainfo表示名mime-type)
 
 ---
 
@@ -356,3 +357,42 @@ Flathub の審査では、`home` とネットの理由を聞かれることが�
 - **ポータルだけにすること**: 上の理由で、プロジェクトの素材が読めなくなる。ポータルで渡されたファイルのパスは `/run/user/<uid>/doc/...` になり、プロジェクトに書いたパスが外 (AppImage など) と食い違うことにもなる。
 - **`--filesystem=host`**: ホームと外付けのドライブで足りる。システムのフォルダ (`/usr` など) の素材は考えない。
 - **Wayland (`--socket=wayland`)**: Avalonia を X11 で動かしているので、今は足さない。
+
+### 22.95 Flathub に出す情報 (metainfo・表示名・MIME type)
+
+Flathub のアプリのページに出る情報 (metainfo) をそろえた。前は名前・概要・説明だけで、Flathub の linter が `<releases>`・スクリーンショット・`<developer>` がないというエラーを出していた。
+
+| もの | 中身 |
+|---|---|
+| 表示名 | `Video Builder` (metainfo の `<name>` と desktop ファイルの `Name`)。コマンドの名前・設定のフォルダは `video-builder` のまま |
+| 概要 (`<summary>`) | 「Edit videos with layers and keyframes」/「レイヤーとキーフレームで動画を編集」。Flathub の決まり (短く、ほかのアプリの名前に頼らない) に合わせ、「AviUtl ライク」はやめた。AviUtl は検索の言葉 (`<keywords>`・desktop の `Keywords`) に入れた |
+| 説明 (`<description>`) | 2 つの編集モードと、主な機能 (エフェクト・テンプレート・GPU 描画とハードウェアデコード / エンコード・Lua とプラグイン・VOICEVOX・動画の変換ツール・日本語と英語)。英語と日本語 |
+| `<developer>` | `Kimu1109` (`io.github.kimu1109`) |
+| `<screenshots>` | `packaging/flatpak/screenshots` の 3 枚 (詳細編集・シンプル編集・ダークテーマ)。英語の画面。URL は GitHub の `main` の raw |
+| `<releases>` | 0.1.0 (2026-12-07)。リリースのたびに足す ([RELEASE_LINUX.md 10.2](../RELEASE_LINUX.md#102-リリースのたび)) |
+| そのほか | `<url>` (ホームページ・不具合の報告・ソース)、`<branding>` (アイコンの青に合わせた色)、`<provides>` (コマンド・MIME type)、`<requires>` (画面の幅 1024 以上)、`<supports>` (マウス・キーボード)、`<categories>` |
+| MIME type | `packaging/video-builder-mime.xml`: `application/x-video-builder-project` (`*.vbproj`。中身は ZIP なので `application/zip` の一種)。Flatpak では `/app/share/mime/packages` に入れる。desktop ファイルの `MimeType` は前からあったが、型の定義がなかった |
+
+スクリーンショットは、ビルドした Flatpak で次のように撮る。Flatpak は `XDG_CONFIG_HOME` を自分の場所 (`~/.var/app/<ID>/config`) にするので、シンプル編集で撮るときは、そこの `video-builder/settings.json` に `{"editorMode":"simple"}` を置いてから撮り、撮ったら消す。
+
+```sh
+flatpak run --filesystem=<保存先> io.github.kimu1109.video_builder.VideoBuilder --demo --lang en --theme light --screenshot <保存先>/advanced.png
+```
+
+`--demo` は、シンプル編集で起動したときは、タイトルのクリップだけで作ったシンプル編集のサンプルを読み込むようにした (前は詳細編集のサンプルだけで、シンプル編集では「取り込むか」を聞く画面になっていた)。サンプルの文字は、画面の言語 (日本語 / 英語) に合わせる。
+
+#### 確かめたこと
+
+- 手元 (Linux x64) で Flatpak をビルドして入れた。`/app/share/mime/packages` に MIME type の定義が入り、スクリーンショットが撮れた。
+- `appstreamcli validate --no-net` が通った。ネットありだと、スクリーンショットの URL がまだないという警告が出る (この変更が `main` に入るまでは画像がない)。
+- **Flathub に出すのは、この変更が `main` に入り、スクリーンショットの URL が開けるようになってから**。
+
+#### 途中で見つけて直したこと
+
+- 英語の画面で、オブジェクトの設定の「文字の間隔」「1 文字の長さ」が日本語のまま出ていた。名前の後ろの「(秒)」などを外して縮めてから訳していたので、縮めた名前が対応表になかった。訳してから縮めるようにした (`ObjectSettingsView`)。
+- metainfo の XML のコメントに `--demo` と書いたら、XML のコメントには `--` を書けないので、metainfo が壊れた (Flatpak のビルドは通ってしまう)。コメントを書き直した。
+
+#### しなかったこと
+
+- **スクリーンショットの URL をタグに固定すること**: 画像を `main` の raw の URL にした。タグに固定すると、新しく撮った画像は次のタグまで使えない。Flathub はビルドのときに画像を写し取る (ミラーする) ので、あとで `main` の画像が変わっても、出したアプリのページは変わらない。
+- **アプリの中の名前 (ウィンドウのタイトルなど) を「Video Builder」にすること**: 今回は Flathub と desktop ファイルの表示名だけにした。

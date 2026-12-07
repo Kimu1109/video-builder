@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- video-builder のプロジェクトファイル (.vbproj。中身は ZIP)。Flatpak では /app/share/mime/packages に入れる (設計書 22.95) -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-video-builder-project">
+    <comment>Video Builder project</comment>
+    <comment xml:lang="ja">Video Builder のプロジェクト</comment>
+    <sub-class-of type="application/zip"/>
+    <generic-icon name="video-x-generic"/>
+    <glob pattern="*.vbproj"/>
+  </mime-type>
+</mime-info>

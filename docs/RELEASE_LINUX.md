@@ -106,7 +106,7 @@ Flathub は原則「ソースからビルドしたもの」しか受け付けな
 - `org.freedesktop.Sdk.Extension.dotnet10` を使い、マニフェストの中で `dotnet publish` する。✅
 - NuGet のパッケージは、ネットにつながずに取れるよう `nuget-sources.json` に並べ、リポジトリに置く。作り直すのは `packaging/flatpak/update-nuget-sources.sh` (`Directory.Packages.props` が変わったら作り直してコミットする。CI の flatpak ジョブが古くないかを確かめる)。✅
 - Flathub のリポジトリに置くマニフェストは `packaging/flatpak/flathub-manifest.sh <タグ>` で作る (`video-builder` モジュールの `sources` を `type: git` + `tag` + `commit` にし、版を入れる)。✅ リリースのたびに Flathub のリポジトリへ PR にする (いずれ release-published ワークフローで自動にする)。
-- metainfo に `<releases>` (版・日付・概要) と `<screenshot>`・`<developer>`・`<branding>` を足す (Flathub の審査で要る)。リリースノートからこれを作る。
+- metainfo に `<releases>` (版・日付・概要)・`<screenshot>`・`<developer>`・`<branding>` などを足し、表示名を「Video Builder」にした ([22.95](impl/media.md#2295-flathub-に出す情報-metainfo表示名mime-type)。リリースのたびに `<releases>` に足す: 10.2)。✅
 - 権限: `--filesystem=home` は残し (プロジェクトが素材をパスで覚えているので、ポータルだけでは素材が読めない)、外付けのドライブ (`/media`・`/run/media`) と、VOICEVOX につなぐためのネット (`--share=network`) を足した ([22.94](impl/media.md#2294-flatpak-の権限-ファイルネット-の見直し))。審査で聞かれたら、そこの理由を答える。✅
 - **アプリの ID** は、Flathub の linter がリポジトリ (`video-builder`) と照らすので `io.github.kimu1109.video_builder.VideoBuilder` にした ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。✅
 
@@ -274,8 +274,9 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
 
 ### 10.2 リリースのたび
 
-1. (任意) Actions の Package を手で動かし、`release_dry_run` を付けて、Artifacts の `release-dry-run` の中身を確かめる。
-2. タグを付けて push する (ベータは `v0.2.0-beta.1`):
+1. `packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.metainfo.xml` の `<releases>` の先頭に、その版の `<release version="0.2.0" date="...">` (概要とリリースのページの URL) を足してコミットする。Flathub のアプリのページの「変更点」に出る。
+2. (任意) Actions の Package を手で動かし、`release_dry_run` を付けて、Artifacts の `release-dry-run` の中身を確かめる。
+3. タグを付けて push する (ベータは `v0.2.0-beta.1`):
 
    ```bash
    git tag -a v0.2.0 -m "video-builder 0.2.0"
@@ -285,8 +286,8 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
    git push origin v0.2.0
    ```
 
-3. Package ワークフローが終わると、GitHub Release の**下書き**ができる。リリースノートを直し、配布物を 1 つ落として起動を確かめてから「Publish release」を押す。
-4. 失敗したとき: 原因を直したコミットに、タグを付け直さずに**新しい版**を付ける (公開した版の中身は変えない)。
+4. Package ワークフローが終わると、GitHub Release の**下書き**ができる。リリースノートを直し、配布物を 1 つ落として起動を確かめてから「Publish release」を押す。
+5. 失敗したとき: 原因を直したコミットに、タグを付け直さずに**新しい版**を付ける (公開した版の中身は変えない)。
    下書きのまま直す場合はジョブを再実行すれば、下書きのファイルが上書きされる。
 
 ### 10.3 利用者が確かめる方法

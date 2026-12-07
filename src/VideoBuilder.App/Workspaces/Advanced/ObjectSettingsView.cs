@@ -591,14 +591,16 @@ public sealed class ObjectSettingsView : UserControl
         var leftSlider = new MiniSlider { Minimum = p.SliderMin, Maximum = p.SliderMax, Margin = new Thickness(4, 0) };
         var rightSlider = new MiniSlider { Minimum = p.SliderMin, Maximum = p.SliderMax, Margin = new Thickness(4, 0) };
         // 名前が長いと切れて読めないので、後ろの「(秒)」などの補足は外し、それでも長ければ縮めて収める。元の名前はヒントに出す
-        string shortName = p.Name.Length > 7 && p.Name.LastIndexOf(" (", StringComparison.Ordinal) is > 0 and var cut ? p.Name[..cut] : p.Name;
+        // 縮めるのは訳したあと (縮めた名前は対応表にないので、先に縮めると英語の画面で日本語のまま残る)
+        string fullName = slot.Verbatim ? p.Name : L.T(p.Name);
+        string shortName = fullName.Length > 7 && fullName.LastIndexOf(" (", StringComparison.Ordinal) is > 0 and var cut ? fullName[..cut] : fullName;
         var caption = Caption(slot, shortName);
         var name = new Button
         {
             Content = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = caption },
             Width = 96, Padding = new Thickness(3, 0), Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Center,
         };
-        string Hint(string action) => shortName == p.Name && !slot.Verbatim ? L.T(action) : L.T(p.Name) + "\n" + L.T(action);
+        string Hint(string action) => shortName == fullName && !slot.Verbatim ? L.T(action) : L.T(p.Name) + "\n" + L.T(action);
         ToolTip.SetTip(name, L.Verbatim(Hint("クリックで移動方法を選択")));
 
         AnimatedValue? Track() => slot.Effect()?.Tracks.GetValueOrDefault(p.Key);
