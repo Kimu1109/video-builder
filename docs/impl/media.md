@@ -389,7 +389,7 @@ flatpak run --filesystem=<保存先> io.github.kimu1109.video_builder.VideoBuild
 
 #### 途中で見つけて直したこと
 
-- 英語の画面で、オブジェクトの設定の「文字の間隔」「1 文字の長さ」が日本語のまま出ていた。名前の後ろの「(秒)」などを外して縮めてから訳していたので、縮めた名前が対応表になかった。訳してから縮めるようにした (`ObjectSettingsView`)。
+- 英語の画面で、オブジェクトの設定の「文字の間隔」「1 文字の長さ」が日本語のまま出ていた。名前の後ろの「(秒)」などを外して縮めてから訳していたので、縮めた名前が対応表になかった。訳してから縮めるようにした (`ObjectSettingsView`)。縮め方は `ObjectSettingsView.ShortName` にまとめ、UI のテスト (`Shape_settings_show_only_the_params_of_the_selected_type`) も「訳してから縮めた名前」を探すようにした (前のテストは、英語の画面でも縮めた日本語の名前が出ることを当てにしていて、この直しで CI の 4 つのジョブが失敗した)。
 - metainfo の XML のコメントに `--demo` と書いたら、XML のコメントには `--` を書けないので、metainfo が壊れた (Flatpak のビルドは通ってしまう)。コメントを書き直した。
 
 #### しなかったこと
