@@ -565,17 +565,19 @@ public class UiTests
         var s = Svc.Session;
         // プレビューを表示しているウィンドウが、再生の時計になる
         Assert.Same(TopLevel.GetTopLevel(w.PreviewArea.Preview), Svc.Preview.FrameClock);
-        s.AddObject(EffectRegistry.Shape, 0, 0, 12);
+        // 2 秒 (60 フレーム) にしておく。短いと、遅い環境 (カバレッジを集める CI) では画面の更新を 1 度も待たずに
+        // 予備のタイマー (100ms ごと) だけで末尾まで進んでしまい、画面の更新で進んだかを確かめられない
+        s.AddObject(EffectRegistry.Shape, 0, 0, 60);
         long ticks = Svc.Preview.AnimationFrameTicks;
         Svc.Preview.Play();
-        for (int i = 0; i < 150 && Svc.Preview.IsPlaying; i++)
+        for (int i = 0; i < 1000 && Svc.Preview.IsPlaying; i++)
         {
             await Task.Delay(10);
             Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick();
             Pump();
         }
         Assert.False(Svc.Preview.IsPlaying);
-        Assert.Equal(11, s.CurrentFrame);
+        Assert.Equal(59, s.CurrentFrame);
         Assert.True(Svc.Preview.AnimationFrameTicks > ticks, "画面の更新で進んでいない");
     }
 
