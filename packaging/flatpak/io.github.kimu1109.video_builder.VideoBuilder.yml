@@ -6,13 +6,13 @@
 # org.freedesktop.Sdk.Extension.dotnet10、NuGet のパッケージは nuget-sources.json (update-nuget-sources.sh で作る) から取り、
 # ビルド中はネットにつながない。
 #
-# ランタイムは Freedesktop 25.08。video-builder は FFmpeg 9 (libavcodec.so.63) 用のバインディングを使うので、
+# ランタイムは Freedesktop 26.08。video-builder は FFmpeg 9 (libavcodec.so.63) 用のバインディングを使うので、
 # ランタイムの FFmpeg は使わず、FFmpeg 9 を x264・x265 と一緒にソースから作って /app/lib に入れる (設計書 22.33)。
 # FFmpeg の configure の設定は packaging/ffmpeg/build.sh (AppImage・CI 用) と同じにする (テストで確かめている)。
 # x264・x265 が GPL なので、この Flatpak 全体は GPL-3.0-or-later の条件で配る (THIRD_PARTY_NOTICES.md)。
 app-id: io.github.kimu1109.video_builder.VideoBuilder
 runtime: org.freedesktop.Platform
-runtime-version: '25.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.dotnet10

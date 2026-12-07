@@ -110,6 +110,27 @@ Flathub は原則「ソースからビルドしたもの」しか受け付けな
 - 権限: `--filesystem=home` は残し (プロジェクトが素材をパスで覚えているので、ポータルだけでは素材が読めない)、外付けのドライブ (`/media`・`/run/media`) と、VOICEVOX につなぐためのネット (`--share=network`) を足した ([22.94](impl/media.md#2294-flatpak-の権限-ファイルネット-の見直し))。審査で聞かれたら、そこの理由を答える。✅
 - **アプリの ID** は、Flathub の linter がリポジトリ (`video-builder`) と照らすので `io.github.kimu1109.video_builder.VideoBuilder` にした ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。✅
 
+#### Flathub への提出 (残っていること)
+
+**Flathub の生成 AI のルール** ([requirements の Generative AI policy](https://docs.flathub.org/docs/for-app-authors/requirements)、2026-12-07 に読んだ):
+
+- 「Flathub manifests must not contain AI-generated or AI-assisted content.」
+- AI のツールやエージェントは、提出の PR を開いたり自動で進めたりしてはいけない。PR のコミットメッセージ・説明・レビューへの返事を AI が書くのも駄目。
+- アプリやパッケージに AI が作ったものが入っているなら、提出する人が申告する。
+
+このリポジトリのマニフェスト・`flathub-manifest.sh`・metainfo などは Claude Code (AI) と作った。そのため、このまま Flathub のリポジトリに置くマニフェストとして出すと、上のルールに当たる。提出は、開発者が自分で行う。マニフェストは自分で書くか、扱いを Flathub に問い合わせて決める。Claude Code では PR を出さない。
+
+提出の手順 ([submission](https://docs.flathub.org/docs/for-app-authors/submission)):
+
+1. https://github.com/flathub/flathub/fork で fork する (「Copy the master branch only」を外す)。
+2. `git clone --branch=new-pr git@github.com:<自分>/flathub.git` して、`git checkout -b <ブランチ> new-pr`。
+3. マニフェスト (`io.github.kimu1109.video_builder.VideoBuilder.yml`) と `nuget-sources.json` を置く。`flathub-manifest.sh <タグ>` の出力は、このリポジトリのソースからの手順の見本になる。
+4. **`new-pr` に向けて** PR を出す。題は `Add io.github.kimu1109.video_builder.VideoBuilder`。PR のテンプレートは消さない。権限の理由 (22.94) と、AI を使ったことを書く。
+5. レビューで直すときは、PR を閉じない。直したら `bot, build` とコメントすると、試しのビルドが走る。
+
+手元で確かめたこと (v0.1.1、2026-12-07): `flathub-manifest.sh v0.1.1` で作ったマニフェストを、Flathub と同じ `flatpak run --command=flathub-build org.flatpak.Builder --install` でビルドできた。`--version` は `video-builder 0.1.1 (5dbb0cb)` を返した。`flatpak-builder-lint` は manifest・repo のどちらもエラーなしで、runtime 26.08 があるという警告だけが出た。
+Flathub は「runtime はいちばん新しいもの」を求める。そのため、runtime を 26.08 に上げることを別に試している ([22.96](impl/media.md#2296-flatpak-の-runtime-を-2608-に上げる))。
+
 Flathub に出すまでのつなぎとして、GitHub Release の `.flatpak` バンドルを配ることもできるが、バンドルは更新されない。
 自前の Flatpak リポジトリ (OSTree を GitHub Pages に置き `.flatpakref` を配る) は維持の手間が大きいので作らない。
 
@@ -214,7 +235,7 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
 | 4 ✅ | **最初のリリース `v0.1.0`** (更新の仕組みはまだなし)。README のインストールを Releases に向ける | `README.md` |
 | 5 | アプリ内の更新確認 (通知だけ)・`update.json`・GitHub Pages | `Services/UpdateService.cs` (新規)・環境設定 |
 | 6 | AppImage の zsync とアプリ内の差分更新 | `appimage/build.sh`・`UpdateService.cs` |
-| 7 | Flathub 用のマニフェスト (dotnet の拡張・nuget-sources)・申請 | `packaging/flatpak/`・Flathub のリポジトリ |
+| 7 (途中) | Flathub 用のマニフェスト (dotnet の拡張・nuget-sources) ✅・`v0.1.1` ✅・申請 (開発者が自分で行う。4.3) | `packaging/flatpak/`・Flathub のリポジトリ |
 | 8 | 設定の `schemaVersion` と移行・キャッシュのキー | `AppSettings.cs` ほか |
 | 9 | AUR の `video-builder-bin` (任意) | 別リポジトリ |
 
@@ -244,6 +265,15 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
 - 公開の前に、下書きの x86_64 の AppImage で次を確かめた: `SHA256SUMS` の署名 (`Verified OK`)・ハッシュ・出所の証明 (タグ `v0.1.0`・`package.yml`)・`--version` が `video-builder 0.1.0 (fd2e2ca)`。
 - 自動で作られるリリースノートは PR の一覧だけなので、先頭にダウンロードの表・ライセンスとソース・確かめ方を手で足した。
 - AppImageLauncher を入れた PC では、AppImage を直接起動すると AppImageLauncher が横取りしてダイアログを出す。確かめるときは `APPIMAGELAUNCHER_DISABLE=1` を付ける。
+
+### 段階 7 で決めたこと
+
+- `v0.1.1` は 2026-12-07 に公開した ([Release](https://github.com/Kimu1109/video-builder/releases/tag/v0.1.1))。Flathub に出す準備 (ソースからのビルド・アプリの ID・権限・metainfo) を入れた版。載せたものは `v0.1.0` と同じ (Linux だけ)。
+- 公開の前に、`v0.1.0` と同じことを確かめた。
+  - `SHA256SUMS` の署名 (`Verified OK`)・ハッシュ・出所の証明 (タグ `v0.1.1`・`5dbb0cb`)
+  - `--version` が `video-builder 0.1.1 (5dbb0cb)` を返すこと
+- リリースノートの先頭に「変わったこと」を足した。Flatpak のアプリの ID が変わったので、0.1.0 の `.flatpak` とは別のアプリとして入ることと、古いものの消し方を書いた。
+- Flathub への提出は、生成 AI のルール (4.3) のため、開発者が自分で行う。
 
 ## 9. 決めておきたいこと
 

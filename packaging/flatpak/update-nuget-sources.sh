@@ -9,8 +9,8 @@
 #
 # Flathub と同じ .NET SDK (org.freedesktop.Sdk.Extension.dotnet10) の中で restore する。
 # 自己完結の発行に入る .NET の実行時のパッケージや crossgen2 の版は SDK の版で決まるので、手元の dotnet では作らない。
-# 必要なもの: flatpak と、flathub の org.freedesktop.Sdk//25.08・org.freedesktop.Sdk.Extension.dotnet10//25.08
-# (flatpak install --user flathub org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.dotnet10//25.08)。
+# 必要なもの: flatpak と、flathub の org.freedesktop.Sdk//26.08・org.freedesktop.Sdk.Extension.dotnet10//26.08
+# (flatpak install --user flathub org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.dotnet10//26.08)。
 #
 # flatpak-builder-tools の flatpak-dotnet-generator.py と同じことをする。違いは次の 2 つ:
 # - x64・arm64 の両方の RID で、ReadyToRun (Composite) の発行と同じ設定で restore する
@@ -20,7 +20,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-runtime_version=25.08
+runtime_version=26.08
 dotnet=dotnet10
 out="$here/nuget-sources.json"
 

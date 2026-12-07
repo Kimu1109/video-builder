@@ -17,6 +17,7 @@
 - [22.93 Flatpak をソースからビルドする (Flathub 向けのマニフェスト)](#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト)
 - [22.94 Flatpak の権限 (ファイル・ネット) の見直し](#2294-flatpak-の権限-ファイルネット-の見直し)
 - [22.95 Flathub に出す情報 (metainfo・表示名・MIME type)](#2295-flathub-に出す情報-metainfo表示名mime-type)
+- [22.96 Flatpak の runtime を 26.08 に上げる](#2296-flatpak-の-runtime-を-2608-に上げる)
 
 ---
 
@@ -327,7 +328,7 @@ flatpak-builder-tools の `flatpak-dotnet-generator.py` は使わず、同じこ
 
 #### しなかったこと
 
-- **runtime を 26.08 にすること**: dotnet10 の拡張は 25.08・26.08 のどちらにもある。runtime の上げ下げは、FFmpeg などのビルドを確かめ直してから別に行う。
+- **runtime を 26.08 にすること**: dotnet10 の拡張は 25.08・26.08 のどちらにもある。runtime の上げ下げは、FFmpeg などのビルドを確かめ直してから別に行う。 → [22.96](#2296-flatpak-の-runtime-を-2608-に上げる) で上げた。
 - **権限・metainfo の見直しと Flathub への提出**: 次の段階で行う。linter が `repo` で出す、metainfo の `<releases>`・`<screenshot>`・`<developer>` がないというエラーもそのときに直す。
 
 ### 22.94 Flatpak の権限 (ファイル・ネット) の見直し
@@ -396,3 +397,34 @@ flatpak run --filesystem=<保存先> io.github.kimu1109.video_builder.VideoBuild
 
 - **スクリーンショットの URL をタグに固定すること**: 画像を `main` の raw の URL にした。タグに固定すると、新しく撮った画像は次のタグまで使えない。Flathub はビルドのときに画像を写し取る (ミラーする) ので、あとで `main` の画像が変わっても、出したアプリのページは変わらない。
 - **アプリの中の名前 (ウィンドウのタイトルなど) を「Video Builder」にすること**: 今回は Flathub と desktop ファイルの表示名だけにした。
+
+### 22.96 Flatpak の runtime を 26.08 に上げる
+
+Flathub は「runtime は Flathub にあるいちばん新しい版」を求める。`flatpak-builder-lint` も、25.08 では `runtime-update-available-to-org.freedesktop.Platform-26.08` の警告を出していた。そこで、Flatpak の runtime を Freedesktop 25.08 から 26.08 に上げた。
+
+| もの | 変えたこと |
+|---|---|
+| マニフェスト | `runtime-version: '26.08'` (SDK も dotnet10 の拡張も 26.08 のもの) |
+| `nuget-sources.json` | 26.08 の dotnet10 の拡張の SDK で作り直した。.NET の実行時のパッケージと crossgen2 が 10.0.8 → 10.0.12 になった (数は 52 のまま) |
+| `update-nuget-sources.sh`・`build.sh`・`package.yml` | 入れる runtime と拡張を 26.08 にした |
+
+#### 確かめたこと
+
+手元 (Linux x64、NVIDIA GeForce RTX 4070 Laptop GPU + Intel UHD) で、26.08 でソースからビルドした。FFmpeg 9・x264・x265・lame・OpenAL も 26.08 の SDK でビルドできた。入れて動かした結果は次のとおり。
+
+- `--version` が出て、`--demo --screenshot` で画面が出る。
+- `--report-setup`:
+
+| 項目 | 結果 |
+|---|---|
+| GPU 描画 (NVIDIA) | 2.2 ms |
+| GPU 描画 (Intel) | 7.2 ms |
+| NVDEC | 4.4 ms |
+| 書き出し (x264) | 75 fps |
+| 書き出し (NVENC) | 143 fps |
+| 書き出し (VAAPI) | 301 fps |
+
+- `--report-audio`: 同梱の OpenAL (`/app/lib/libopenal.so.1.24.3`) で float の出力が使える。
+- `flatpak-builder-lint manifest` は何も出さない (エラー・警告なし)。
+
+**aarch64 は CI (`package.yml` の flatpak ジョブ) で確かめる前提で、手元では確かめていない**。`flathub-build` (Flathub と同じビルド) は 25.08 の `v0.1.1` で確かめ、26.08 ではまだ試していない。26.08 が入ったタグで試す。
