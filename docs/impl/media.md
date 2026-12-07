@@ -1,6 +1,6 @@
 # 実装記録: メディア入出力・FFmpeg・配布物の同梱
 
-[設計書](../DESIGN.md) 22 章 (実装状況) のうち、ハードウェアエンコード / デコード、プロキシ、ドロップ、FFmpeg 9、WebP / GIF、ライセンスと同梱物、OpenAL、動画の変換ツール。
+[設計書](../DESIGN.md) 22 章 (実装状況) のうち、ハードウェアエンコード / デコード、プロキシ、ドロップ、FFmpeg 9、WebP / GIF、ライセンスと同梱物、OpenAL、動画の変換ツール、Flatpak (Flathub) のマニフェストと権限。
 節の番号は 22 章の通し番号のまま (ソースコードのコメントが「設計書 22.NN」で参照している)。番号から探すときは [CLAUDE.md](../../CLAUDE.md) の索引を使う。
 
 ## この文書の節
@@ -14,6 +14,9 @@
 - [22.33 ライセンスと FFmpeg の同梱](#2233-ライセンスと-ffmpeg-の同梱)
 - [22.80 OpenAL Soft (音声の再生) をどの配布物にも同梱する](#2280-openal-soft-音声の再生-をどの配布物にも同梱する)
 - [22.81 「動画の変換」ツール (同梱の ffmpeg コマンドで、形式の変更・圧縮・音声の取り出し)](#2281-動画の変換ツール-同梱の-ffmpeg-コマンドで形式の変更圧縮音声の取り出し)
+- [22.93 Flatpak をソースからビルドする (Flathub 向けのマニフェスト)](#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト)
+- [22.94 Flatpak の権限 (ファイル・ネット) の見直し](#2294-flatpak-の権限-ファイルネット-の見直し)
+- [22.95 Flathub に出す情報 (metainfo・表示名・MIME type)](#2295-flathub-に出す情報-metainfo表示名mime-type)
 
 ---
 
@@ -274,3 +277,122 @@ Silk.NET は OpenAL Soft の名前 (`soft_oal.dll`・`libopenal.so`・`libopenal
 #### 確かめたこと
 
 テスト (`ConversionTests`・`ConverterTests`) で、引数の組み立てと、ffmpeg コマンドで実際に変換できること (縮小・2 パスのファイルサイズ指定・コピー・WAV/MP3 の取り出し・中止したときに書きかけが残らないこと) を確かめる (ffmpeg がない環境では飛ばす)。手元 (Linux x64、Ubuntu の FFmpeg 6.1) で動かした。**同梱の FFmpeg 9 の ffmpeg コマンドでの変換と、Windows・macOS の配布物で ffmpeg コマンドが動くことは、CI (`package.yml`) で確かめる前提で、手元では確かめていない**。
+
+### 22.93 Flatpak をソースからビルドする (Flathub 向けのマニフェスト)
+
+Flathub はソースからビルドしたものしか受け付けない。これまでのマニフェストは、手元で発行したフォルダ (`type: dir`) をそのまま入れていたので、マニフェストの中で `dotnet publish` する形に変えた ([RELEASE_LINUX.md 4.3](../RELEASE_LINUX.md#43-flathub))。
+
+| もの | 中身 |
+|---|---|
+| `packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.yml` | `org.freedesktop.Sdk.Extension.dotnet10` で、本体 (自己完結・ReadyToRun の Composite、今の配布物と同じ設定) と VOICEVOX プラグインを発行する。NuGet のパッケージは `nuget-sources.json` のものだけを使う (`--source`)。版は `VB_VERSION` で渡す |
+| `packaging/flatpak/nuget-sources.json` | NuGet のパッケージの一覧 (URL と sha512)。ビルド中はネットにつながらないので、flatpak-builder が先に落としておく |
+| `packaging/flatpak/update-nuget-sources.sh` | 上の一覧を作り直す。Flathub と同じ SDK の中で、x64 と arm64 の両方を restore する |
+| `packaging/flatpak/flathub-manifest.sh <タグ>` | Flathub のリポジトリに置くマニフェストを作る。本体のソースをタグの git (`tag` と `commit`) にし、版を入れる |
+| `packaging/flatpak/build.sh` | git が追跡しているファイルを `artifacts/flatpak/source` に写し、それをソースにしてビルドする。手元の .NET は使わない |
+| CI の flatpak ジョブ | dotnet10 の拡張を入れる。`nuget-sources.json` を作り直して、コミットしたものと違えば失敗する |
+
+flatpak-builder-tools の `flatpak-dotnet-generator.py` は使わず、同じことをする短いスクリプトにした。違いは次の 2 つ。
+
+- 自己完結の発行に入る .NET の実行時のパッケージと crossgen2 の版は、SDK の版で決まる。手元の dotnet で restore すると版がずれるので、Flatpak の SDK の中で restore する。
+- ReadyToRun の crossgen2 は、ビルドする PC の CPU のものが要る。Flathub は aarch64 を arm64 の PC で作るが、x64 の PC で restore すると x64 の crossgen2 しか落ちてこない。そこで、見つかった crossgen2 のほかの CPU のもの (同じ版) を足す。
+
+#### 確かめたこと
+
+- 手元 (Linux x64、Ubuntu、NVIDIA GeForce RTX 4070 Laptop GPU + Intel UHD) で `update-nuget-sources.sh` を動かした。パッケージは 52 個で、.NET の実行時のパッケージと crossgen2 は x64・arm64 の両方 (10.0.8) が入った。SDK は 10.0.300。ネットが遅く、31 分かかった。
+- `build.sh` で x86_64 をソースからビルドし、入れて動かした。
+  - `--version` が出る。
+  - `--demo --screenshot` で画面が出る。
+  - `--report-setup` で、GPU 描画 (NVIDIA・Intel)・NVDEC・x264・NVENC・VAAPI の書き出しが動く。
+  - FFmpeg 9 (`libavcodec.so.63`)・x264・x265・OpenAL が `/app/lib` に入っている。
+- `flathub-manifest.sh v0.1.0` で Flathub 用のマニフェストを作った。`flatpak-builder-lint manifest` の結果は次のとおり。
+  - エラー: アプリの ID とリポジトリ名が合わない (下の「アプリの ID を変えた」で直した)。
+  - 警告: runtime 26.08 がある。
+  - ほかの問題は出なかった。
+- **aarch64 のビルドは CI (`package.yml` の flatpak ジョブ、arm64 のランナー) で確かめる前提で、手元では確かめていない**。
+
+#### 途中で見つけて直したこと
+
+- 書き出し先の OSTree のリポジトリは、既定でディスク全体の 3% の空きを残そうとする。手元の 938GB のディスクでは約 28GB で、空きが 18GB あっても書き出しで失敗した。`build.sh` で、リポジトリの `min-free-space-size` を 500MB にした。
+- `PackagingTests` の、マニフェストが発行済みのフォルダを入れることを確かめるテストが、この変更で通らなくなった。ソースからビルドすること・`nuget-sources.json` と同じ設定 (ReadyToRun・自己完結・x64 と arm64) で発行すること・crossgen2 が両方の CPU のものであることを確かめるテストに置き換えた。
+
+#### アプリの ID を変えた
+
+アプリの ID を `io.github.kimu1109.VideoBuilder` から `io.github.kimu1109.video_builder.VideoBuilder` に変えた。
+
+- Flathub の linter は、`io.github.` で始まる ID から GitHub のリポジトリの URL を作り、あるかを確かめる (`appid-url-not-reachable`)。前の ID では `github.com/kimu1109/videobuilder` を探して見つからなかった。
+- linter が `_` を `-` に読み替えるのは、リポジトリ名の部分が ID の最後ではないときだけ (最後の部分はアプリの名前で、`-` を使えないため)。そこで 4 つめをリポジトリ名 (`video_builder` → `video-builder`)、5 つめをアプリの名前 (`VideoBuilder`) にした。
+- 4 つに区切った `io.github.kimu1109.video_builder` も試したが、linter はこれを読み替えず `github.com/kimu1109/video_builder` を探して通らなかった。
+- リポジトリ名を変える案もあったが、Flathub にまだ出しておらず、使っている人もいないので、ID を変えた。
+- マニフェスト・metainfo のファイル名、desktop ファイル・アイコンの名前、CI・README・テストの中の ID を変えた。前の ID の Flatpak は別のアプリとして扱われ、`~/.var/app/<ID>/` の下にある設定も引き継がれない。
+
+#### しなかったこと
+
+- **runtime を 26.08 にすること**: dotnet10 の拡張は 25.08・26.08 のどちらにもある。runtime の上げ下げは、FFmpeg などのビルドを確かめ直してから別に行う。
+- **権限・metainfo の見直しと Flathub への提出**: 次の段階で行う。linter が `repo` で出す、metainfo の `<releases>`・`<screenshot>`・`<developer>` がないというエラーもそのときに直す。
+
+### 22.94 Flatpak の権限 (ファイル・ネット) の見直し
+
+Flathub に出す前に、Flatpak の権限 (`finish-args`) を見直した。
+
+| 権限 | 変えたこと | 理由 |
+|---|---|---|
+| `--filesystem=home` | 残す | プロジェクトは素材をパスで覚えていて、開き直すと同じパスで読む。ポータル (ファイル選択) で渡されたファイルしか読めないと、プロジェクトを開いても素材が見つからない。ほかのアプリからのドロップ ([22.14](#2214-ほかのアプリからのファイルのドロップ))・最近使ったプロジェクト・書き出し先も同じ |
+| `--filesystem=/media`・`/run/media` | 足した | 外付けのドライブの素材を、ホームと同じように扱えるようにする |
+| `--filesystem=xdg-videos`・`xdg-music`・`xdg-pictures` | 消した | ホームの中にあるので、`home` と重なる |
+| `--share=network` | 足した | VOICEVOX のプラグインが、同じ PC のエンジン (`http://127.0.0.1:50021`) につなぐ。ネットを共有しないと、Flatpak の中の 127.0.0.1 は外とは別になり、エンジンに届かない |
+| `--device=dri`・`--socket=x11`・`--socket=pulseaudio`・`--share=ipc` | そのまま | GPU 描画・ハードウェアデコード / エンコード、画面、音 |
+
+Flathub の審査では、`home` とネットの理由を聞かれることがある。そのときは上の表の理由を答える (マニフェストのコメントにも書いた)。
+
+#### 確かめたこと
+
+- 手元 (Linux x64) でビルドして入れ、`flatpak info --show-permissions` で上の権限になっていることを確かめた。
+- 中から、ホームのフォルダと `/media` が見えた。`/run/media` は手元にないので、中でも見えない (ドライブをつないだときに見えるかは確かめていない)。
+- 外の PC の `127.0.0.1:50021` で動かした仮の HTTP のサーバー (VOICEVOX の代わり) に、中からつないで `200 OK` が返った。本物の VOICEVOX のエンジンとはつないでいない。
+- `flatpak-builder-lint manifest` で、権限のエラー・警告は出なかった (runtime 26.08 の警告だけ)。
+- `--device=dri` だけで NVDEC・NVENC が動くことは、[22.93](#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト) の `--report-setup` で確かめた。
+
+#### しなかったこと
+
+- **ポータルだけにすること**: 上の理由で、プロジェクトの素材が読めなくなる。ポータルで渡されたファイルのパスは `/run/user/<uid>/doc/...` になり、プロジェクトに書いたパスが外 (AppImage など) と食い違うことにもなる。
+- **`--filesystem=host`**: ホームと外付けのドライブで足りる。システムのフォルダ (`/usr` など) の素材は考えない。
+- **Wayland (`--socket=wayland`)**: Avalonia を X11 で動かしているので、今は足さない。
+
+### 22.95 Flathub に出す情報 (metainfo・表示名・MIME type)
+
+Flathub のアプリのページに出る情報 (metainfo) をそろえた。前は名前・概要・説明だけで、Flathub の linter が `<releases>`・スクリーンショット・`<developer>` がないというエラーを出していた。
+
+| もの | 中身 |
+|---|---|
+| 表示名 | `Video Builder` (metainfo の `<name>` と desktop ファイルの `Name`)。コマンドの名前・設定のフォルダは `video-builder` のまま |
+| 概要 (`<summary>`) | 「Edit videos with layers and keyframes」/「レイヤーとキーフレームで動画を編集」。Flathub の決まり (短く、ほかのアプリの名前に頼らない) に合わせ、「AviUtl ライク」はやめた。AviUtl は検索の言葉 (`<keywords>`・desktop の `Keywords`) に入れた |
+| 説明 (`<description>`) | 2 つの編集モードと、主な機能 (エフェクト・テンプレート・GPU 描画とハードウェアデコード / エンコード・Lua とプラグイン・VOICEVOX・動画の変換ツール・日本語と英語)。英語と日本語 |
+| `<developer>` | `Kimu1109` (`io.github.kimu1109`) |
+| `<screenshots>` | `packaging/flatpak/screenshots` の 3 枚 (詳細編集・シンプル編集・ダークテーマ)。英語の画面。URL は GitHub の `main` の raw |
+| `<releases>` | 0.1.0 (2026-12-07)。リリースのたびに足す ([RELEASE_LINUX.md 10.2](../RELEASE_LINUX.md#102-リリースのたび)) |
+| そのほか | `<url>` (ホームページ・不具合の報告・ソース)、`<branding>` (アイコンの青に合わせた色)、`<provides>` (コマンド・MIME type)、`<requires>` (画面の幅 1024 以上)、`<supports>` (マウス・キーボード)、`<categories>` |
+| MIME type | `packaging/video-builder-mime.xml`: `application/x-video-builder-project` (`*.vbproj`。中身は ZIP なので `application/zip` の一種)。Flatpak では `/app/share/mime/packages` に入れる。desktop ファイルの `MimeType` は前からあったが、型の定義がなかった |
+
+スクリーンショットは、ビルドした Flatpak で次のように撮る。Flatpak は `XDG_CONFIG_HOME` を自分の場所 (`~/.var/app/<ID>/config`) にするので、シンプル編集で撮るときは、そこの `video-builder/settings.json` に `{"editorMode":"simple"}` を置いてから撮り、撮ったら消す。
+
+```sh
+flatpak run --filesystem=<保存先> io.github.kimu1109.video_builder.VideoBuilder --demo --lang en --theme light --screenshot <保存先>/advanced.png
+```
+
+`--demo` は、シンプル編集で起動したときは、タイトルのクリップだけで作ったシンプル編集のサンプルを読み込むようにした (前は詳細編集のサンプルだけで、シンプル編集では「取り込むか」を聞く画面になっていた)。サンプルの文字は、画面の言語 (日本語 / 英語) に合わせる。
+
+#### 確かめたこと
+
+- 手元 (Linux x64) で Flatpak をビルドして入れた。`/app/share/mime/packages` に MIME type の定義が入り、スクリーンショットが撮れた。
+- `appstreamcli validate --no-net` が通った。ネットありだと、スクリーンショットの URL がまだないという警告が出る (この変更が `main` に入るまでは画像がない)。
+- **Flathub に出すのは、この変更が `main` に入り、スクリーンショットの URL が開けるようになってから**。
+
+#### 途中で見つけて直したこと
+
+- 英語の画面で、オブジェクトの設定の「文字の間隔」「1 文字の長さ」が日本語のまま出ていた。名前の後ろの「(秒)」などを外して縮めてから訳していたので、縮めた名前が対応表になかった。訳してから縮めるようにした (`ObjectSettingsView`)。縮め方は `ObjectSettingsView.ShortName` にまとめ、UI のテスト (`Shape_settings_show_only_the_params_of_the_selected_type`) も「訳してから縮めた名前」を探すようにした (前のテストは、英語の画面でも縮めた日本語の名前が出ることを当てにしていて、この直しで CI の 4 つのジョブが失敗した)。
+- metainfo の XML のコメントに `--demo` と書いたら、XML のコメントには `--` を書けないので、metainfo が壊れた (Flatpak のビルドは通ってしまう)。コメントを書き直した。
+
+#### しなかったこと
+
+- **スクリーンショットの URL をタグに固定すること**: 画像を `main` の raw の URL にした。タグに固定すると、新しく撮った画像は次のタグまで使えない。Flathub はビルドのときに画像を写し取る (ミラーする) ので、あとで `main` の画像が変わっても、出したアプリのページは変わらない。
+- **アプリの中の名前 (ウィンドウのタイトルなど) を「Video Builder」にすること**: 今回は Flathub と desktop ファイルの表示名だけにした。

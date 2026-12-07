@@ -317,16 +317,16 @@ public class UiTests
         var s = Svc.Session;
         var o = s.AddObject(EffectRegistry.Shape, 0, 0, 100)!;
         Pump();
-        bool Shown(string caption) => w.GetVisualDescendants().OfType<TextBlock>()
-            .Where(t => t.Text == caption || t.Text == L.T(caption))   // 英語表示のときは訳した名前
+        // 長い名前は、訳してから後ろの「(%)」などを外して出す (元の名前はヒント)。英語の画面でも日本語の画面でも同じ
+        bool Shown(string name) => w.GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.Text == ObjectSettingsView.ShortName(L.T(name)))
             .Any(t => t.GetVisualAncestors().OfType<Control>().Prepend(t).TakeWhile(c => c is not ObjectSettingsView).All(c => c.IsVisible));
         Assert.True(Shown("角の丸み"));
-        // 長い名前は後ろの「(%)」などを外して出す (元の名前はヒント)
-        Assert.False(Shown("矢じりの長さ"));
+        Assert.False(Shown("矢じりの長さ (%)"));
 
         s.Edit("test", () => s.Scene.Find(o.Id)!.Main.Values["type"] = ((int)ShapeType.Arrow).ToString());
         Pump();
-        Assert.True(Shown("矢じりの長さ"));
+        Assert.True(Shown("矢じりの長さ (%)"));
         Assert.False(Shown("中心角"));
     }
 

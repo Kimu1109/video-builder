@@ -1,10 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=video-builder
+Name=Video Builder
 GenericName=Video Editor
 GenericName[ja]=動画編集
-Comment=AviUtl-like video editor
-Comment[ja]=AviUtl ライクな動画編集アプリ
+Comment=Edit videos with layers and keyframes
+Comment[ja]=レイヤーとキーフレームで動画を編集
+Keywords=video;editor;timeline;keyframe;AviUtl;
+Keywords[ja]=動画編集;動画;編集;タイムライン;キーフレーム;AviUtl;
 Exec=video-builder %f
 Icon=video-builder
 Terminal=false

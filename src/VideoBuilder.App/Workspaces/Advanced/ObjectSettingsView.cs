@@ -21,6 +21,13 @@ namespace VideoBuilder.App.Workspaces.Advanced;
 /// </summary>
 public sealed class ObjectSettingsView : UserControl
 {
+    /// <summary>
+    /// スライダーの横に出す名前: 長ければ、後ろの「(秒)」などの補足を外す。
+    /// 訳した名前 (L.T) を渡す。縮めた名前は対応表にないので、先に縮めると英語の画面で日本語のまま残る (設計書 22.95)。
+    /// </summary>
+    public static string ShortName(string name) =>
+        name.Length > 7 && name.LastIndexOf(" (", StringComparison.Ordinal) is > 0 and var cut ? name[..cut] : name;
+
     private readonly EditorSession _session = Svc.Session;
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     // 組み立て済みの欄をすべて入れておき、表示するもの以外は隠す。
@@ -591,14 +598,15 @@ public sealed class ObjectSettingsView : UserControl
         var leftSlider = new MiniSlider { Minimum = p.SliderMin, Maximum = p.SliderMax, Margin = new Thickness(4, 0) };
         var rightSlider = new MiniSlider { Minimum = p.SliderMin, Maximum = p.SliderMax, Margin = new Thickness(4, 0) };
         // 名前が長いと切れて読めないので、後ろの「(秒)」などの補足は外し、それでも長ければ縮めて収める。元の名前はヒントに出す
-        string shortName = p.Name.Length > 7 && p.Name.LastIndexOf(" (", StringComparison.Ordinal) is > 0 and var cut ? p.Name[..cut] : p.Name;
+        string fullName = slot.Verbatim ? p.Name : L.T(p.Name);
+        string shortName = ShortName(fullName);
         var caption = Caption(slot, shortName);
         var name = new Button
         {
             Content = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = caption },
             Width = 96, Padding = new Thickness(3, 0), Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Center,
         };
-        string Hint(string action) => shortName == p.Name && !slot.Verbatim ? L.T(action) : L.T(p.Name) + "\n" + L.T(action);
+        string Hint(string action) => shortName == fullName && !slot.Verbatim ? L.T(action) : L.T(p.Name) + "\n" + L.T(action);
         ToolTip.SetTip(name, L.Verbatim(Hint("クリックで移動方法を選択")));
 
         AnimatedValue? Track() => slot.Effect()?.Tracks.GetValueOrDefault(p.Key);

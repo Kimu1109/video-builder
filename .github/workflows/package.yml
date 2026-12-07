@@ -187,19 +187,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Decide the version
         run: echo "VB_VERSION=$(packaging/version.sh)" | tee -a "$GITHUB_ENV"
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Install flatpak-builder and the Freedesktop 25.08 runtime
+      # 本体もマニフェストの中で、Flathub と同じ .NET の SDK (dotnet10 の拡張) で作る。手元の .NET は使わない
+      - name: Install flatpak-builder, the Freedesktop 25.08 runtime and the .NET 10 SDK extension
         run: |
           sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive --arch=${{ matrix.flatpak_arch }} flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+          flatpak install --user -y --noninteractive --arch=${{ matrix.flatpak_arch }} flathub \
+            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.dotnet10//25.08
+      # nuget-sources.json が、今のパッケージの参照と合っていること (Directory.Packages.props を変えたら作り直す)
+      - name: Check nuget-sources.json
+        if: matrix.arch == 'x64'
+        run: |
+          packaging/flatpak/update-nuget-sources.sh
+          git diff --exit-code packaging/flatpak/nuget-sources.json || {
+            echo "::error::packaging/flatpak/nuget-sources.json が古くなっています。packaging/flatpak/update-nuget-sources.sh で作り直してください"
+            exit 1
+          }
       - name: Cache flatpak-builder
         uses: actions/cache@v4
         with:
           path: artifacts/flatpak/.flatpak-builder
-          key: flatpak-builder-${{ matrix.flatpak_arch }}-${{ hashFiles('packaging/flatpak/io.github.kimu1109.VideoBuilder.yml') }}
+          key: flatpak-builder-${{ matrix.flatpak_arch }}-${{ hashFiles('packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.yml', 'packaging/flatpak/nuget-sources.json') }}
           restore-keys: flatpak-builder-${{ matrix.flatpak_arch }}-
       - name: Build Flatpak
         env:
@@ -207,9 +215,9 @@ jobs:
         run: packaging/flatpak/build.sh --bundle --arch ${{ matrix.arch }}
       - name: Check the installed app
         run: |
-          flatpak info --user io.github.kimu1109.VideoBuilder
+          flatpak info --user io.github.kimu1109.video_builder.VideoBuilder
           # サンドボックスの中に、FFmpeg 9 と、この CPU 向けの本体があること (ELF の e_machine: x86-64 は 3e、aarch64 は b7)
-          machine=$(flatpak run --user --command=sh io.github.kimu1109.VideoBuilder -c \
+          machine=$(flatpak run --user --command=sh io.github.kimu1109.video_builder.VideoBuilder -c \
             'ls /app/lib/libavcodec.so.63 >&2 && od -An -tx1 -j18 -N1 /app/lib/video-builder/video-builder' | tr -d ' ')
           echo "e_machine=$machine"
           [ "$machine" = "${{ matrix.arch == 'arm64' && 'b7' || '3e' }}" ]

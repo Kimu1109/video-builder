@@ -13,7 +13,7 @@ public class PackagingTests
     }
 
     private static string Script => File.ReadAllText(Path.Combine(Root(), "packaging", "ffmpeg", "build.sh"));
-    private static string Manifest => File.ReadAllText(Path.Combine(Root(), "packaging", "flatpak", "io.github.kimu1109.VideoBuilder.yml"));
+    private static string Manifest => File.ReadAllText(Path.Combine(Root(), "packaging", "flatpak", "io.github.kimu1109.video_builder.VideoBuilder.yml"));
 
     [Fact]
     public void Flatpak_builds_ffmpeg_with_the_same_configure_flags_as_the_build_script()
@@ -43,14 +43,30 @@ public class PackagingTests
     }
 
     [Fact]
-    public void Flatpak_takes_the_app_from_where_its_build_script_puts_it()
+    public void Flatpak_builds_the_app_from_source_with_the_same_settings_as_the_nuget_list()
     {
-        // マニフェストは決まった場所から入れ、build.sh がそこに x64 か arm64 向けに発行したものを写す (設計書 22.36)
+        // Flathub はソースからビルドしたものしか受け付けないので、マニフェストの中で dotnet publish する。
+        // NuGet のパッケージは nuget-sources.json のものだけを使い、その一覧は同じ設定の restore で作る (設計書 22.93)
         var buildScript = File.ReadAllText(Path.Combine(Root(), "packaging", "flatpak", "build.sh"));
-        Assert.Matches(@"path: \.\./\.\./artifacts/flatpak/publish\s", Manifest);
-        Assert.Contains("cp -a \"$root/artifacts/publish/linux-$arch\" \"$out/publish\"", buildScript);
+        var nugetScript = File.ReadAllText(Path.Combine(Root(), "packaging", "flatpak", "update-nuget-sources.sh"));
+        Assert.Contains("org.freedesktop.Sdk.Extension.dotnet10", Manifest);
+        Assert.Contains("- nuget-sources.json", Manifest);
+        Assert.Matches(@"path: \.\./\.\./artifacts/flatpak/source\s", Manifest);
         Assert.Contains("out=\"$root/artifacts/flatpak\"", buildScript);
-        Assert.DoesNotContain("artifacts/publish/linux-", Manifest);   // アーキテクチャを決め打ちしない
+        Assert.DoesNotContain("artifacts/publish", Manifest);   // 手元で発行したものは入れない
+        foreach (var flag in new[] { "-p:PublishReadyToRun=true", "-p:PublishReadyToRunComposite=true" })
+        {
+            Assert.Contains(flag, Manifest);
+            Assert.Contains(flag, nugetScript);
+        }
+        Assert.Contains("--self-contained true", Manifest);
+        Assert.Contains("-p:SelfContained=true", nugetScript);
+        Assert.Contains("for rid in linux-x64 linux-arm64", nugetScript);
+        Assert.Matches(@"x86_64:\s+env:\s+RID: linux-x64\s", Manifest);
+        Assert.Matches(@"aarch64:\s+env:\s+RID: linux-arm64\s", Manifest);
+        var json = File.ReadAllText(Path.Combine(Root(), "packaging", "flatpak", "nuget-sources.json"));
+        foreach (var arch in new[] { "x64", "arm64" })   // crossgen2 はビルドする PC の CPU のものが要る
+            Assert.Contains($"microsoft.netcore.app.crossgen2.linux-{arch}.", json);
     }
 
     [Fact]

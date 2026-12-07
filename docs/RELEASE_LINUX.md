@@ -101,14 +101,14 @@ FFmpeg・x264・x265 を同梱する配布物は GPL-3.0-or-later で配るの�
 
 ### 4.3 Flathub
 
-Flathub は原則「ソースからビルドしたもの」しか受け付けないので、今のマニフェスト (発行済みのフォルダを `type: dir` で入れる) はそのまま出せない。Flathub 用に次を変える。
+Flathub は原則「ソースからビルドしたもの」しか受け付けない。そこで、マニフェストの中で `dotnet publish` するように変えた ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。
 
-- `org.freedesktop.Sdk.Extension.dotnet10` を使い、マニフェストの中で `dotnet publish` する。
-- NuGet のパッケージは、オフラインで取れるよう `flatpak-dotnet-generator.py` で `nuget-sources.json` を作り、リポジトリに置く (`Directory.Packages.props` が変わったら CI で作り直す)。
-- `video-builder` モジュールの `sources` を `type: git` + `tag: v0.2.0` + `commit:` にする。リリースのたびに書き換える (release-published ワークフローの PR)。
-- metainfo に `<releases>` (版・日付・概要) と `<screenshot>`・`<developer>`・`<branding>` を足す (Flathub の審査で要る)。リリースノートからこれを作る。
-- `--filesystem=home` は審査で理由を求められるので、`--filesystem=xdg-videos` などとポータル (ファイル選択) で足りるか見直す。
-  プロジェクトが参照する素材の絶対パスは、ポータル経由だと `/run/user/.../doc/...` になる点に注意 (設計書 16.1)。
+- `org.freedesktop.Sdk.Extension.dotnet10` を使い、マニフェストの中で `dotnet publish` する。✅
+- NuGet のパッケージは、ネットにつながずに取れるよう `nuget-sources.json` に並べ、リポジトリに置く。作り直すのは `packaging/flatpak/update-nuget-sources.sh` (`Directory.Packages.props` が変わったら作り直してコミットする。CI の flatpak ジョブが古くないかを確かめる)。✅
+- Flathub のリポジトリに置くマニフェストは `packaging/flatpak/flathub-manifest.sh <タグ>` で作る (`video-builder` モジュールの `sources` を `type: git` + `tag` + `commit` にし、版を入れる)。✅ リリースのたびに Flathub のリポジトリへ PR にする (いずれ release-published ワークフローで自動にする)。
+- metainfo に `<releases>` (版・日付・概要)・`<screenshot>`・`<developer>`・`<branding>` などを足し、表示名を「Video Builder」にした ([22.95](impl/media.md#2295-flathub-に出す情報-metainfo表示名mime-type)。リリースのたびに `<releases>` に足す: 10.2)。✅
+- 権限: `--filesystem=home` は残し (プロジェクトが素材をパスで覚えているので、ポータルだけでは素材が読めない)、外付けのドライブ (`/media`・`/run/media`) と、VOICEVOX につなぐためのネット (`--share=network`) を足した ([22.94](impl/media.md#2294-flatpak-の権限-ファイルネット-の見直し))。審査で聞かれたら、そこの理由を答える。✅
+- **アプリの ID** は、Flathub の linter がリポジトリ (`video-builder`) と照らすので `io.github.kimu1109.video_builder.VideoBuilder` にした ([22.93](impl/media.md#2293-flatpak-をソースからビルドする-flathub-向けのマニフェスト))。✅
 
 Flathub に出すまでのつなぎとして、GitHub Release の `.flatpak` バンドルを配ることもできるが、バンドルは更新されない。
 自前の Flatpak リポジトリ (OSTree を GitHub Pages に置き `.flatpakref` を配る) は維持の手間が大きいので作らない。
@@ -274,8 +274,9 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
 
 ### 10.2 リリースのたび
 
-1. (任意) Actions の Package を手で動かし、`release_dry_run` を付けて、Artifacts の `release-dry-run` の中身を確かめる。
-2. タグを付けて push する (ベータは `v0.2.0-beta.1`):
+1. `packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.metainfo.xml` の `<releases>` の先頭に、その版の `<release version="0.2.0" date="...">` (概要とリリースのページの URL) を足してコミットする。Flathub のアプリのページの「変更点」に出る。
+2. (任意) Actions の Package を手で動かし、`release_dry_run` を付けて、Artifacts の `release-dry-run` の中身を確かめる。
+3. タグを付けて push する (ベータは `v0.2.0-beta.1`):
 
    ```bash
    git tag -a v0.2.0 -m "video-builder 0.2.0"
@@ -285,8 +286,8 @@ AUR などのパッケージを作る人は `update-policy.json` を置くだけ
    git push origin v0.2.0
    ```
 
-3. Package ワークフローが終わると、GitHub Release の**下書き**ができる。リリースノートを直し、配布物を 1 つ落として起動を確かめてから「Publish release」を押す。
-4. 失敗したとき: 原因を直したコミットに、タグを付け直さずに**新しい版**を付ける (公開した版の中身は変えない)。
+4. Package ワークフローが終わると、GitHub Release の**下書き**ができる。リリースノートを直し、配布物を 1 つ落として起動を確かめてから「Publish release」を押す。
+5. 失敗したとき: 原因を直したコミットに、タグを付け直さずに**新しい版**を付ける (公開した版の中身は変えない)。
    下書きのまま直す場合はジョブを再実行すれば、下書きのファイルが上書きされる。
 
 ### 10.3 利用者が確かめる方法

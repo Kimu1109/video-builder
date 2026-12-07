@@ -1,14 +1,21 @@
-# video-builder の Flatpak マニフェスト。packaging/flatpak/build.sh から使う
-# (build.sh が linux-x64 か linux-arm64 向けに発行して、artifacts/flatpak/publish に写しておく)。
+# video-builder の Flatpak マニフェスト。packaging/flatpak/build.sh から使う。
+# Flathub に出すもの (flathub/io.github.kimu1109.video_builder.VideoBuilder) は packaging/flatpak/flathub-manifest.sh で、
+# 本体のソースをこのリポジトリのフォルダからタグ (git) に置き換えて作る。それ以外は同じ。
+#
+# 本体はマニフェストの中でソースから発行する (Flathub は作ったものを持ち込めない)。.NET の SDK は
+# org.freedesktop.Sdk.Extension.dotnet10、NuGet のパッケージは nuget-sources.json (update-nuget-sources.sh で作る) から取り、
+# ビルド中はネットにつながない。
 #
 # ランタイムは Freedesktop 25.08。video-builder は FFmpeg 9 (libavcodec.so.63) 用のバインディングを使うので、
 # ランタイムの FFmpeg は使わず、FFmpeg 9 を x264・x265 と一緒にソースから作って /app/lib に入れる (設計書 22.33)。
 # FFmpeg の configure の設定は packaging/ffmpeg/build.sh (AppImage・CI 用) と同じにする (テストで確かめている)。
 # x264・x265 が GPL なので、この Flatpak 全体は GPL-3.0-or-later の条件で配る (THIRD_PARTY_NOTICES.md)。
-app-id: io.github.kimu1109.VideoBuilder
+app-id: io.github.kimu1109.video_builder.VideoBuilder
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.dotnet10
 command: video-builder
 rename-desktop-file: video-builder.desktop
 rename-icon: video-builder
@@ -17,11 +24,16 @@ finish-args:
   - --share=ipc
   - --socket=x11            # Avalonia は X11 で描く (Wayland では XWayland を使う)
   - --socket=pulseaudio     # OpenAL の音の出力
-  - --device=dri            # GPU 描画・ハードウェアデコード
-  - --filesystem=home       # 素材とプロジェクトを開く
-  - --filesystem=xdg-videos
-  - --filesystem=xdg-music
-  - --filesystem=xdg-pictures
+  - --device=dri            # GPU 描画・ハードウェアデコード / エンコード (NVIDIA の装置もこれで入る)
+  # 素材・プロジェクト・書き出し先。ポータル (ファイル選択) だけにはしない (設計書 22.94):
+  # プロジェクトは素材をパスで覚えていて、開き直すと素材を同じパスで読む。ポータルで渡されたファイルしか
+  # 読めないと、プロジェクトを開いても素材が見つからない。外付けのドライブ (/media・/run/media) も同じ
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  # VOICEVOX のプラグインが、同じ PC で動くエンジン (http://127.0.0.1:50021) につなぐ。
+  # Flatpak の中の 127.0.0.1 はネットを共有しないと外の PC と別になり、エンジンに届かない
+  - --share=network
 
 cleanup:
   - /include
@@ -129,32 +141,54 @@ modules:
         url: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
         sha256: 8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
 
-  # 発行済み (self-contained) の video-builder をそのまま入れる。.NET はアプリと一緒に入っている
+  # video-builder 本体と、同梱するプラグイン (VOICEVOX 連携)。
+  # 発行の設定は packaging/publish-all.sh と同じ (自己完結・ReadyToRun の Composite。設計書 22.78)。
+  # OpenAL Soft は上で作った /app/lib/libopenal.so.1 (PipeWire の出力もある) を使うので、NuGet のもの (libopenal.so) は外す (設計書 22.80)。
+  # FFmpeg は /app/lib のもの (FFmpegLoader は既定の場所でも探す) なので、発行したフォルダには入れない
   - name: video-builder
     buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/dotnet10/bin
+      append-ld-library-path: /usr/lib/sdk/dotnet10/lib
+      env:
+        DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+        DOTNET_NOLOGO: '1'
+        DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+        DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1'
+        VB_VERSION: 0.0.0-dev   # build.sh・flathub-manifest.sh が書き換える (packaging/version.sh)
+      arch:
+        x86_64:
+          env:
+            RID: linux-x64
+        aarch64:
+          env:
+            RID: linux-arm64
     build-commands:
-      - mkdir -p /app/lib/video-builder /app/bin
-      - cp -a publish/. /app/lib/video-builder/
+      - >-
+        dotnet publish src/VideoBuilder.App -c Release -r "$RID" --self-contained true
+        --source "$PWD/nuget-sources" -p:NuGetAudit=false
+        -p:DebugType=none -p:PublishSingleFile=false -p:Version="$VB_VERSION"
+        -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true
+        -o /app/lib/video-builder
+      - >-
+        dotnet publish plugins/VoicevoxPlugin -c Release
+        --source "$PWD/nuget-sources" -p:NuGetAudit=false -p:DebugType=none
+        -o /app/lib/video-builder/plugins/voicevox
+      - rm -f /app/lib/video-builder/libopenal.so
+      - test -e /app/lib/video-builder/libSkiaSharp.so && test -e /app/lib/video-builder/plugins/voicevox/plugin.json
+      - mkdir -p /app/bin
       - ln -sf /app/lib/video-builder/video-builder /app/bin/video-builder
-      - install -Dm644 video-builder.desktop /app/share/applications/video-builder.desktop
-      - install -Dm644 video-builder.svg /app/share/icons/hicolor/scalable/apps/video-builder.svg
-      - install -Dm644 io.github.kimu1109.VideoBuilder.metainfo.xml /app/share/metainfo/io.github.kimu1109.VideoBuilder.metainfo.xml
+      - install -Dm644 packaging/video-builder.desktop /app/share/applications/video-builder.desktop
+      - install -Dm644 packaging/video-builder.svg /app/share/icons/hicolor/scalable/apps/video-builder.svg
+      - install -Dm644 packaging/video-builder-mime.xml /app/share/mime/packages/io.github.kimu1109.video_builder.VideoBuilder.xml
+      - install -Dm644 packaging/flatpak/io.github.kimu1109.video_builder.VideoBuilder.metainfo.xml /app/share/metainfo/io.github.kimu1109.video_builder.VideoBuilder.metainfo.xml
       - install -Dm644 -t /app/share/licenses/video-builder LICENSE COPYING COPYING.LESSER THIRD_PARTY_NOTICES.md
+      - mkdir -p /app/lib/video-builder/licenses && cp LICENSE COPYING COPYING.LESSER THIRD_PARTY_NOTICES.md /app/lib/video-builder/licenses/
     sources:
+      # このリポジトリのソース。build.sh は、git が追跡しているファイルだけを artifacts/flatpak/source に写して使う
+      # (作業中の変更も入る。bin・obj・artifacts は入らない)。flathub-manifest.sh は、タグの git に置き換える
+      # -- source:begin --
       - type: dir
-        path: ../../artifacts/flatpak/publish   # 作るアーキテクチャ向けに発行したもの (build.sh が写す)
-        dest: publish
-      - type: file
-        path: ../video-builder.desktop
-      - type: file
-        path: ../video-builder.svg
-      - type: file
-        path: io.github.kimu1109.VideoBuilder.metainfo.xml
-      - type: file
-        path: ../../LICENSE
-      - type: file
-        path: ../../COPYING
-      - type: file
-        path: ../../COPYING.LESSER
-      - type: file
-        path: ../../THIRD_PARTY_NOTICES.md
+        path: ../../artifacts/flatpak/source
+      # -- source:end --
+      - nuget-sources.json
