@@ -7,7 +7,7 @@
 #   video-builder-<版>-linux-{x86_64,aarch64}.AppImage
 #   video-builder-<版>-linux-{x64,arm64}.tar.gz
 #   video-builder-<版>-linux-{x86_64,aarch64}.flatpak
-#   video-builder-<版>-{win-x64,win-arm64,osx-arm64,osx-x64}.zip
+#   video-builder-<版>-{win-x64,win-arm64,osx-arm64,osx-x64}.zip   VB_RELEASE_ZIPS=1 のときだけ (下の説明)
 #   video-builder-<版>-source.tar.gz                    本体のソース (git archive)
 #   video-builder-<版>-linux-third-party-sources.tar    Linux の配布物に同梱した GPL・LGPL のライブラリのソース (sources.sh)
 #   SHA256SUMS                                         上のすべての SHA-256 (署名は sign.sh)
@@ -26,7 +26,12 @@ dist="$(cd "$dist" && pwd)"
 expected=()
 for a in x86_64 aarch64; do expected+=("video-builder-$version-linux-$a.AppImage" "video-builder-$version-linux-$a.flatpak"); done
 for r in linux-x64 linux-arm64; do expected+=("video-builder-$version-$r.tar.gz"); done
-for r in win-x64 win-arm64 osx-arm64 osx-x64; do expected+=("video-builder-$version-$r.zip"); done
+# Windows・macOS の zip は、同梱した MSYS2・Homebrew のライブラリのソースをまだ Release に入れられないので、
+# 既定では載せない (GPL の条件を満たさないまま配らない。docs/RELEASE_LINUX.md の「段階 1〜3 で決めたこと」)。
+# ソースを入れられるようになったら VB_RELEASE_ZIPS=1 にする (package.yml の release ジョブ)
+if [ "${VB_RELEASE_ZIPS:-0}" = 1 ]; then
+  for r in win-x64 win-arm64 osx-arm64 osx-x64; do expected+=("video-builder-$version-$r.zip"); done
+fi
 
 missing=0
 for name in "${expected[@]}"; do

@@ -416,8 +416,10 @@ jobs:
   # リリース (docs/RELEASE_LINUX.md の 4 章)。タグのときは GitHub Release を下書きで作る。
   # 手で動かして release_dry_run を付けたときは、そろえたものを Artifacts (release-dry-run) に置くだけ。
   # 署名の秘密鍵は Environment「release」のシークレット RELEASE_SIGNING_KEY (packaging/release/new-signing-key.sh で作る)
+  # 今は Linux の配布物だけを載せる (Windows・macOS の zip は、同梱したライブラリのソースをまだ載せられないので載せない。
+  # packaging/release/assemble.sh の VB_RELEASE_ZIPS)。zip も載せるようにしたら、needs に windows・macos を戻す
   release:
-    needs: [linux, flatpak, windows, macos]
+    needs: [linux, flatpak]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_dry_run)
     # 同梱したライブラリのソースパッケージを、配布物を作ったのと同じ Ubuntu (22.04) から取る
     runs-on: ubuntu-22.04
